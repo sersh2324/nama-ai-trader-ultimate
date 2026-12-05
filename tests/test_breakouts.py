@@ -120,11 +120,12 @@ def test_app_opens_breakout_chart_and_compares_markets(monkeypatch, tmp_path):
     assert [r["عدد الصفقات"] for r in rows] == [1, 1]
 
 
-def test_manual_exit_history_keeps_partial_and_full_rows_after_closing(monkeypatch):
+def test_manual_exit_history_keeps_partial_and_full_rows_after_closing(monkeypatch, tmp_path):
     from streamlit.testing.v1 import AppTest
 
-    from services import position_alerts, position_alerts_ui
+    from services import portfolio, position_alerts, position_alerts_ui
 
+    monkeypatch.setattr(portfolio, "DB_PATH", tmp_path / "exit-history.db")
     when = pd.Timestamp("2025-01-02T15:00:00Z")
     items = [position_alerts.make_position(symbol, "الأمريكي", 4, 100, 95, 110, 2, when)
              for symbol in ("AAPL", "MSFT")]

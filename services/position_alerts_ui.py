@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
 
-from services import position_alerts
+from services import position_alerts, workspace_tools_ui as storage
 from services.alpaca_data import get_alpaca_history
 from services.market_data import get_history
 
@@ -54,7 +54,8 @@ def show_position_alerts(owner, *, edit, active):
     def render():
         items = position_alerts.positions(owner) if owner else [
             item for item in guest.values() if item["remaining"] > 0]
-        history = st.session_state.setdefault("manual_exit_history", {}).setdefault(owner, {})
+        history = (storage.items(owner, "manual_exit") if owner else
+                   st.session_state.setdefault("manual_exit_history", {}).setdefault(owner, {}))
         if items:
             st.caption("تُراجع أحدث خمسة أيام من الأسعار أثناء عرض هذا التبويب. حدّث الكمية بعد التنفيذ اليدوي.")
         else:
@@ -70,13 +71,16 @@ def show_position_alerts(owner, *, edit, active):
                     scope = "كامل" if amount == remaining else "جزئي"
                     st.warning(f"تنبيه خروج {scope} · {amount:g} سهم · {reason} ({close:g})")
                     st.caption(f"وقت إغلاق شمعة الإشارة · {closed_at}")
-                    key = (item["id"], closed_at, reason)
+                    key = f"{item['id']}:{closed_at.isoformat()}:{reason}"
                     if key not in history:
-                        history[key] = {"السهم": item["symbol"], "الإشارة": f"خروج {scope}",
-                                        "الكمية": amount, "وقت إغلاق الشمعة": closed_at.isoformat(),
-                                        "الإغلاق": close, "السبب": reason}
-                        if len(history) > 200:
+                        event = {"id": key, "السهم": item["symbol"], "الإشارة": f"خروج {scope}",
+                                 "الكمية": amount, "وقت إغلاق الشمعة": closed_at.isoformat(),
+                                 "الإغلاق": close, "السبب": reason}
+                        if owner:
+                            storage.save(owner, "manual_exit", event)
+                        elif len(history) >= 200:
                             del history[next(iter(history))]
+                        history[key] = event
                 elif frame.empty:
                     st.info("تعذّر جلب أسعار هذا المركز.")
                 else:
@@ -101,8 +105,8 @@ def show_position_alerts(owner, *, edit, active):
 
         if not edit and history:
             with st.expander("سجل تنبيهات خروج المراكز اليدوية"):
-                st.caption("يحتفظ هذا السجل بتنبيهات الخروج الجزئي والكامل التي ظهرت خلال جلسة المتصفح.")
-                table = pd.DataFrame(history.values()).sort_values(
+                storage.storage_caption(owner)
+                table = pd.DataFrame(history.values()).drop(columns="id").sort_values(
                     "وقت إغلاق الشمعة", key=lambda values: pd.to_datetime(values, utc=True, format="ISO8601"),
                     ascending=False)
                 st.dataframe(table, hide_index=True, width="stretch")

@@ -30,10 +30,17 @@ def completed_bars(frame, symbol, interval, now):
     """The newest bar is usable only after its scheduled end."""
     if frame.empty:
         return frame
-    last = pd.Timestamp(frame.index[-1])
     saudi = symbol.endswith(".SR")
     zone = "Asia/Riyadh" if saudi else "America/New_York"
-    last = last.tz_localize(zone) if last.tz is None else last.tz_convert(zone)
+    current = pd.Timestamp(now)
+    starts = frame.index
+    if starts.tz is None:
+        starts = starts.tz_localize(zone, ambiguous="NaT", nonexistent="NaT")
+    before = starts <= current
+    frame = frame.loc[before]
+    if frame.empty:
+        return frame
+    last = starts[before][-1].tz_convert(zone)
     if interval in ("1d", "1h", "60m", "30m", "15m", "5m", "1m"):
         calendar = market_calendar("XSAU" if saudi else "XNYS")
         try:
@@ -41,10 +48,10 @@ def completed_bars(frame, symbol, interval, now):
         except ValueError:
             return frame.iloc[:-1]
         if interval == "1d":
-            closed = pd.Timestamp(now) >= session_end
+            closed = current >= session_end
         else:
             minutes = 60 if interval == "1h" else int(interval[:-1])
-            closed = pd.Timestamp(now) >= min(last + pd.Timedelta(minutes=minutes), session_end)
+            closed = current >= min(last + pd.Timedelta(minutes=minutes), session_end)
             closed = closed and last < session_end
     else:
         closed = last_chart_bar_closed(last, interval, now)
@@ -136,3 +143,39 @@ def follow(item, frame, previous):
     if events[:len(previous)] != previous:
         return previous, "تغيّرت شموع المصدر. عُرضت آخر حالة مؤكدة."
     return events, None
+
+
+RETEST = "breakout_retest"
+RETEST_LABEL = "إعادة اختبار المقاومة بعد الاختراق"
+STRATEGIES = {KEY: LABEL, RETEST: RETEST_LABEL}
+
+
+def retest_levels(frame):
+    """Confirm the first successful retest within five bars of a fixed breakout."""
+    if len(frame) < 22:
+        return None
+    current = frame.iloc[-1]
+    for distance in range(1, min(5, len(frame) - 21) + 1):
+        index = len(frame) - 1 - distance
+        levels = setup_levels(frame.iloc[index-20:index])
+        if not is_breakout(frame["Close"].iloc[index], levels):
+            continue
+        resistance = levels["trigger"]
+        subsequent = frame.iloc[index+1:-1]
+        past_closes = subsequent["Close"]
+        if (past_closes.lt(resistance).any() or past_closes.ge(levels["objective"]).any()
+                or ((subsequent["Low"] <= resistance) & past_closes.gt(resistance)).any()):
+            continue
+        if (current["Low"] <= resistance < current["Close"] <= levels["entry_ceiling"]
+                and current["Low"] > levels["invalidation"]):
+            return levels
+    return None
+
+
+def make_retest(frame, symbol, period, interval):
+    levels = retest_levels(frame)
+    if levels is None:
+        return None
+    return dict(symbol=symbol, period=period, interval=interval, strategy=RETEST,
+                anchor=pd.Timestamp(frame.index[-1]).isoformat(),
+                levels=levels, close=float(frame["Close"].iloc[-1]), state=ENTRY)
