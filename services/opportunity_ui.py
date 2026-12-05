@@ -49,7 +49,7 @@ def show_options(symbol):
             "premium": "تكلفة العقد القياسي بالدولار",
         })
         st.caption("آخر صفقة تخص العقد وليست وقت تحديث العرض والطلب. تحقّق من السعر في سهم قبل اتخاذ القرار.")
-        st.dataframe(quotes, hide_index=True, use_container_width=True)
+        st.dataframe(quotes, hide_index=True, width="stretch")
         st.caption("لشراء عقد قياسي عند سعر الطلب، التكلفة المعروضة هي أقصى خسارة للعقد قبل الرسوم. مرور الوقت قد يقلّل من قيمة العقد.")
 
 
@@ -89,7 +89,7 @@ def show_opportunity(result, frame, period, interval):
 
         title = f"{symbol} · {interval} · {currency} · {frame.index[-1]}"
         chart = price_chart(frame.tail(80), [], currency, levels=levels, title=title)
-        st.plotly_chart(chart, use_container_width=True, key=f"opportunity-chart-{symbol}",
+        st.plotly_chart(chart, width="stretch", key=f"opportunity-chart-{symbol}",
                         config={"displaylogo": False, "displayModeBar": True,
                                 "toImageButtonOptions": {"format": "png", "filename": f"nama-{symbol}-{interval}"}})
         st.caption("اضغط أيقونة الكاميرا في الشارت لحفظ الصورة. للبحث في سهم، انسخ الرمز أدناه.")
