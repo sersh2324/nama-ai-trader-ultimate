@@ -10,6 +10,8 @@ from services.alpaca_data import alpaca_available, get_alpaca_history
 from services.chart_analysis import (chart_scenario, last_chart_bar_closed, recent_chart_news,
                                      scenario_details, track_scenario)
 from services.charts import price_chart
+from services.chart_status import chart_status
+from services.position_alerts_ui import show_position_alerts
 from services.lightweight_chart import show_lightweight_chart
 from services.live_prices import FEEDS, StockStream, merge_minutes
 from services.opportunity_explanation import explain_opportunity
@@ -29,7 +31,7 @@ from services.workspace_ui import WORKSPACE_STYLE
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.8.0-beta"
+VERSION = "1.9.0-beta"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -233,6 +235,10 @@ with scanner_tab:
         else:
             st.info("لم يتم الفحص بعد.")
 
+def remember_chart_option(widget, parameter):
+    st.query_params[parameter] = st.session_state[widget]
+
+
 with chart_tab:
     if not detail_symbol:
         st.info("اختر السوق ثم ابحث عن السهم لعرض الشارت.")
@@ -240,8 +246,12 @@ with chart_tab:
         st.subheader(company_label(detail_symbol))
         quick_periods = {"1m": "7d", "5m": "30d", "15m": "30d", "1h": "60d", "1d": "2y", "1wk": "5y"}
         quick_labels = {"1m": "1 د", "5m": "5 د", "15m": "15 د", "1h": "ساعة", "1d": "يوم", "1wk": "أسبوع"}
-        quick_interval = st.radio("فاصل الشارت", list(quick_periods), horizontal=True, index=4,
-                                  format_func=quick_labels.get, key="chart_quick_interval")
+        saved_interval = st.session_state.setdefault(
+            "initial_chart_interval", st.query_params.get("chart_interval", "1d"))
+        quick_interval = st.radio("فاصل الشارت", list(quick_periods), horizontal=True,
+                                  index=list(quick_periods).index(saved_interval) if saved_interval in quick_periods else 4,
+                                  format_func=quick_labels.get, key="chart_quick_interval",
+                                  on_change=remember_chart_option, args=("chart_quick_interval", "chart_interval"))
         chart_period, chart_interval = quick_periods[quick_interval], quick_interval
         can_refresh_live = alpaca_available(detail_symbol)
         with st.container(horizontal=True, gap="small"):
@@ -308,6 +318,7 @@ with chart_tab:
             display_frame = frame
             stream_revision = None
             live_caption = None
+            status, latest_trade = None, None
             if not historical and chart_interval == "1m":
                 if stream_enabled and feed == expected_feed:
                     status, records, latest_trade = stock_stream(feed).read(detail_symbol)
@@ -361,6 +372,10 @@ with chart_tab:
             st.metric("إغلاق آخر شمعة معروضة" if historical else "آخر سعر داخل الشمعة",
                       f"{last['Close']:,.2f} {currency}", change,
                       help="التغيّر مقارنة بإغلاق الشمعة السابقة على نفس الفاصل.")
+            quality = chart_status(currency, datetime.now(timezone.utc), historical=historical,
+                                   stale=st.session_state.chart_stale, feed=feed,
+                                   connection=status, last_trade=latest_trade)
+            st.info(f"**{quality}** · {source}")
             if live_caption:
                 st.caption(live_caption)
             received_at = st.session_state.get("chart_received_at")
@@ -424,8 +439,13 @@ with chart_tab:
             view_key = (analysis_key, viewport_bars, fit_levels, chart_type, panel, tuple(overlays),
                         stream_revision if follow_latest else None,
                         st.session_state.get("chart_view_revision", 0))
-            engine = chart_tools.radio("عارض الشارت", ["الحالي (Plotly)", "الخفيف (TradingView)"],
-                                      key="workspace_chart_engine")
+            engines = ["الحالي (Plotly)", "الخفيف (TradingView)"]
+            saved_engine = st.session_state.setdefault(
+                "initial_chart_engine", st.query_params.get("chart_engine", engines[0]))
+            engine = chart_tools.radio("عارض الشارت", engines,
+                                      index=engines.index(saved_engine) if saved_engine in engines else 0,
+                                      key="workspace_chart_engine", on_change=remember_chart_option,
+                                      args=("workspace_chart_engine", "chart_engine"))
             lightweight = (engine == "الخفيف (TradingView)" and chart_type == "شموع"
                            and interaction == "pan" and not fit_levels)
             if lightweight:
@@ -561,6 +581,7 @@ with plan_tab:
         st.warning("تحقق من أن الدخول أعلى من وقف الخسارة.")
 
 with portfolio_tab:
+    show_position_alerts(owner, edit=True, active=portfolio_tab.open)
     st.subheader("المحفظة وسجل الصفقات")
     with st.form("add_trade_form", clear_on_submit=True):
         c1,c2,c3 = st.columns(3)
@@ -667,6 +688,7 @@ with news_tab:
         st.caption("تصنيف العناوين بالكلمات المفتاحية استدلال أولي وليس نموذج فهم لغوي أو توصية.")
 
 with alerts_tab:
+    show_position_alerts(owner, edit=False, active=alerts_tab.open)
     st.subheader("التنبيهات")
     alerts = get_alerts()
     if not alerts.empty:

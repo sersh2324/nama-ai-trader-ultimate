@@ -109,6 +109,8 @@ function render(lib, host, data) {
 export default function ({data, parentElement}) {
     const host = parentElement.querySelector(".nama-lightweight");
     if (!host || !data) return;
+    const latest = parentElement.querySelector(".nama-chart-latest");
+    latest.onclick = () => host.namaChart?.chart.timeScale().scrollToRealTime();
     const expand = parentElement.querySelector(".nama-chart-expand");
     expand.onclick = () => {
         const expanded = host.parentElement.classList.toggle("expanded");
