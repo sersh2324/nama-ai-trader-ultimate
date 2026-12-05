@@ -1,5 +1,5 @@
 // TradingView Lightweight Charts™ — Copyright (c) 2026 TradingView, Inc.
-const libraryUrl = "https://cdn.jsdelivr.net/npm/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.mjs";
+const libraryUrl = "__NAMA_CHART_LIBRARY__";
 let library;
 
 function point(row, column) {

@@ -1,5 +1,7 @@
 """Render a price chart with persistent browser-side series."""
 
+import base64
+import gzip
 from pathlib import Path
 
 import numpy as np
@@ -33,13 +35,16 @@ def chart_payload(frame, *, market_zone, currency, overlays, levels, panel,
 
 @st.cache_resource
 def _component():
+    source = Path(__file__).with_suffix(".mjs").read_text(encoding="utf-8")
+    bundled = Path(__file__).with_name("vendor") / "lightweight-charts-5.3.0.mjs.gz"
+    library_url = "data:text/javascript;base64," + base64.b64encode(gzip.decompress(bundled.read_bytes())).decode("ascii")
     return st.components.v2.component(
         "nama_lightweight_chart",
         html="""<div class="nama-chart-shell">
                   <button class="nama-chart-expand" type="button" aria-expanded="false">تكبير الشارت</button>
                   <div class="nama-lightweight" role="group"></div>
                 </div>""",
-        js=Path(__file__).with_suffix(".mjs").read_text(encoding="utf-8"),
+        js=source.replace("__NAMA_CHART_LIBRARY__", library_url),
         css="""
             .nama-lightweight { width: 100%; height: clamp(340px, 65vh, 620px); }
             .nama-chart-expand {
@@ -48,7 +53,7 @@ def _component():
                 border-radius: 8px; padding: .35rem .75rem; cursor: pointer;
             }
             .nama-chart-shell.expanded {
-                background: #101922; position: fixed; inset: 0; z-index: 10000;
+                background: #101922; position: fixed; inset: 3.75rem 0 0; z-index: 10000;
                 padding: max(.5rem, env(safe-area-inset-top)) .5rem .5rem;
                 display: flex; flex-direction: column;
             }
