@@ -7,7 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from services import breakouts, workspace_tools as tools
+from services import breakouts, decision_tools, workspace_tools as tools
 from services.charts import price_chart
 from services.market_data import get_company_calendar, get_history_batch
 
@@ -227,10 +227,12 @@ def show_journal(owner, symbol):
             with st.form(f"review-{selected}"):
                 outcome = st.selectbox("نتيجة الصفقة", ["ربح", "خسارة", "تعادل", "لم أنفذها"])
                 discipline = st.selectbox("هل التزمت بالخطة؟", ["نعم", "جزئيًا", "لا", "لا ينطبق"])
+                mistakes = st.multiselect("أين اختلف التنفيذ عن الخطة؟", decision_tools.JOURNAL_ERRORS)
                 notes = st.text_area("ماذا تعلمت؟", max_chars=1600)
                 if st.form_submit_button("احفظ المراجعة"):
                     if update(owner, "journal", item,
-                              dict(item, review={"outcome": outcome, "discipline": discipline, "notes": notes.strip()})):
+                              dict(item, review={"outcome": outcome, "discipline": discipline,
+                                                 "notes": notes.strip(), "mistakes": mistakes})):
                         st.rerun()
                     else:
                         st.warning("حُدّثت هذه المراجعة في جلسة أخرى.")

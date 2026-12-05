@@ -5,7 +5,7 @@ from services.indicators import add_indicators
 from strategies.rules import evaluate_strategy
 
 def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
-                 fee_pct=0.15, slippage_pct=0.10, stop_atr=1.5, target_atr=2.5, *, evaluate_from=None):
+                 fee_pct=0.15, slippage_pct=0.10, stop_atr=1.5, target_atr=2.5, *, evaluate_from=None, entry_delay=0):
     empty = {"trades": 0, "win_rate_pct": 0.0, "net_return_pct": 0.0,
              "max_drawdown_pct": 0.0, "profit_factor": 0.0, "expectancy_pct": 0.0}
     if raw is None or len(raw) < 61:
@@ -13,12 +13,18 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
     d = add_indicators(raw)
     first_signal = d.index.searchsorted(evaluate_from) if evaluate_from is not None else 59
     trades, i = [], max(59, first_signal)
-    breakout = strategy == breakouts.KEY
+    breakout = strategy in breakouts.STRATEGIES
+    if entry_delay not in (0, 1):
+        raise ValueError("entry_delay must be zero or one")
     costs = (fee_pct + slippage_pct) / 100.0
-    while i + 1 < len(d):
+    while i + 1 + entry_delay < len(d):
         if breakout:
-            levels = breakouts.setup_levels(d.iloc[i-20:i])
-            eligible = breakouts.is_breakout(d["Close"].iloc[i], levels)
+            if strategy == breakouts.RETEST:
+                levels = breakouts.retest_levels(d.iloc[i-25:i+1])
+                eligible = levels is not None
+            else:
+                levels = breakouts.setup_levels(d.iloc[i-20:i])
+                eligible = breakouts.is_breakout(d["Close"].iloc[i], levels)
             score = None
         else:
             score = evaluate_strategy(d.iloc[:i+1], strategy)["score"]
@@ -26,12 +32,14 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
         if not eligible:
             i += 1
             continue
-        entry_i = i + 1
+        entry_i = i + 1 + entry_delay
         entry = float(d["Open"].iloc[entry_i])
         atr = float(d["ATR"].iloc[i])
         valid_entry = np.isfinite(entry) and entry > 0
         if breakout:
             valid_entry = valid_entry and levels["trigger"] <= entry <= levels["entry_ceiling"]
+            if entry_delay and breakouts.closed_exit(d["Close"].iloc[i + 1], levels):
+                valid_entry = False
         else:
             valid_entry = valid_entry and np.isfinite(atr) and atr > 0
         if not valid_entry:
