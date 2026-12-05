@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 
+import pandas as pd
 import streamlit as st
 
 from services import position_alerts
@@ -53,10 +54,11 @@ def show_position_alerts(owner, *, edit, active):
     def render():
         items = position_alerts.positions(owner) if owner else [
             item for item in guest.values() if item["remaining"] > 0]
-        if not items:
+        history = st.session_state.setdefault("manual_exit_history", {}).setdefault(owner, {})
+        if items:
+            st.caption("تُراجع أحدث خمسة أيام من الأسعار أثناء عرض هذا التبويب. حدّث الكمية بعد التنفيذ اليدوي.")
+        else:
             st.info("لا توجد مراكز مفتوحة للمتابعة. سجّل المركز في تبويب المحفظة.")
-            return
-        st.caption("تُراجع أحدث خمسة أيام من الأسعار أثناء عرض هذا التبويب. حدّث الكمية بعد التنفيذ اليدوي.")
         for item in sorted(items, key=lambda entry: entry["opened_at"], reverse=True):
             remaining = item["remaining"]
             frame, source = position_prices(item["symbol"])
@@ -68,6 +70,13 @@ def show_position_alerts(owner, *, edit, active):
                     scope = "كامل" if amount == remaining else "جزئي"
                     st.warning(f"تنبيه خروج {scope} · {amount:g} سهم · {reason} ({close:g})")
                     st.caption(f"وقت إغلاق شمعة الإشارة · {closed_at}")
+                    key = (item["id"], closed_at, reason)
+                    if key not in history:
+                        history[key] = {"السهم": item["symbol"], "الإشارة": f"خروج {scope}",
+                                        "الكمية": amount, "وقت إغلاق الشمعة": closed_at.isoformat(),
+                                        "الإغلاق": close, "السبب": reason}
+                        if len(history) > 200:
+                            del history[next(iter(history))]
                 elif frame.empty:
                     st.info("تعذّر جلب أسعار هذا المركز.")
                 else:
@@ -89,5 +98,13 @@ def show_position_alerts(owner, *, edit, active):
                                 if changed:
                                     st.rerun()
                                 st.warning("تغيّر المركز في جلسة أخرى. حدّث الصفحة قبل إعادة المحاولة.")
+
+        if not edit and history:
+            with st.expander("سجل تنبيهات خروج المراكز اليدوية"):
+                st.caption("يحتفظ هذا السجل بتنبيهات الخروج الجزئي والكامل التي ظهرت خلال جلسة المتصفح.")
+                table = pd.DataFrame(history.values()).sort_values(
+                    "وقت إغلاق الشمعة", key=lambda values: pd.to_datetime(values, utc=True, format="ISO8601"),
+                    ascending=False)
+                st.dataframe(table, hide_index=True, width="stretch")
 
     render()
