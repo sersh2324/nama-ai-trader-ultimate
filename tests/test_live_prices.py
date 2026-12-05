@@ -78,3 +78,12 @@ def test_chart_uses_live_minute_rows_when_provider_matches(monkeypatch, tmp_path
     payload = json.loads(component.proto.json)
     assert payload["rows"][-1][:5] == [int(now.timestamp()), 100.0, 104.0, 98.0, 102.0]
     assert payload["zone"] == "America/New_York"
+    assert app.query_params["chart_interval"] == "1m"
+    assert app.query_params["chart_engine"] == "الخفيف (TradingView)"
+
+    fresh_tab = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"))
+    fresh_tab.query_params.update(app.query_params)
+    fresh_tab.run()
+    assert not fresh_tab.exception
+    assert fresh_tab.radio(key="chart_quick_interval").value == "1m"
+    assert fresh_tab.radio(key="workspace_chart_engine").value == "الخفيف (TradingView)"

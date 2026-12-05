@@ -63,6 +63,12 @@ def storage():
                 added_at TEXT NOT NULL, PRIMARY KEY (owner, symbol)
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS manual_positions (
+                owner TEXT NOT NULL, id TEXT NOT NULL, snapshot TEXT NOT NULL,
+                remaining DOUBLE PRECISION NOT NULL, PRIMARY KEY (owner, id)
+            )
+        """)
         yield connection, marker
 
 

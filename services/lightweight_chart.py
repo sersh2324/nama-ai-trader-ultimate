@@ -41,14 +41,21 @@ def _component():
     return st.components.v2.component(
         "nama_lightweight_chart",
         html="""<div class="nama-chart-shell">
-                  <button class="nama-chart-expand" type="button" aria-expanded="false">تكبير الشارت</button>
+                  <div class="nama-chart-actions">
+                    <button class="nama-chart-latest" type="button">العودة لآخر شمعة</button>
+                    <button class="nama-chart-expand" type="button" aria-expanded="false">تكبير الشارت</button>
+                  </div>
                   <div class="nama-lightweight" role="group"></div>
                 </div>""",
         js=source.replace("__NAMA_CHART_LIBRARY__", library_url),
         css="""
             .nama-lightweight { width: 100%; height: clamp(340px, 65vh, 620px); }
-            .nama-chart-expand {
-                margin: 0 0 .4rem auto; display: block; min-height: 44px;
+            .nama-chart-actions {
+                display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end;
+                margin-bottom: .4rem;
+            }
+            .nama-chart-actions button {
+                min-height: 44px;
                 color: #e6edf3; background: #263849; border: 1px solid #506678;
                 border-radius: 8px; padding: .35rem .75rem; cursor: pointer;
             }
