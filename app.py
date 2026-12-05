@@ -10,6 +10,7 @@ from services.alpaca_data import alpaca_available, get_alpaca_history
 from services.chart_analysis import (chart_scenario, last_chart_bar_closed, recent_chart_news,
                                      scenario_details, track_scenario)
 from services.charts import price_chart
+from services.lightweight_chart import show_lightweight_chart
 from services.live_prices import FEEDS, StockStream, merge_minutes
 from services.opportunity_explanation import explain_opportunity
 from services.opportunity_ui import show_opportunity
@@ -28,7 +29,7 @@ from services.workspace_ui import WORKSPACE_STYLE
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.7.0-beta"
+VERSION = "1.8.0-beta"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -423,15 +424,32 @@ with chart_tab:
             view_key = (analysis_key, viewport_bars, fit_levels, chart_type, panel, tuple(overlays),
                         stream_revision if follow_latest else None,
                         st.session_state.get("chart_view_revision", 0))
-            figure = price_chart(display_frame, overlays, currency, zones=zones, panel=panel,
-                                 view_key=str(view_key), chart_type=chart_type,
-                                 scenario_levels=chart_levels, full_range=historical,
-                                 workspace_interval=chart_interval, viewport_bars=viewport_bars,
-                                 fit_levels=fit_levels, interaction=interaction)
-            st.plotly_chart(figure, width="stretch", theme=None, config={
-                "displaylogo": False, "scrollZoom": True, "doubleClick": "reset",
-                "modeBarButtonsToAdd": ["eraseshape"],
-            }, key="price_chart")
+            engine = chart_tools.radio("عارض الشارت", ["الحالي (Plotly)", "الخفيف (TradingView)"],
+                                      key="workspace_chart_engine")
+            lightweight = (engine == "الخفيف (TradingView)" and chart_type == "شموع"
+                           and interaction == "pan" and not fit_levels)
+            if lightweight:
+                component_view = (analysis_key, viewport_bars, panel, overlays, chart_levels,
+                                  st.session_state.get("chart_view_revision", 0))
+                show_lightweight_chart(
+                    display_frame, market_zone=market_zone, currency=currency,
+                    overlays=overlays, levels=chart_levels, panel=panel,
+                    title=f"شارت {detail_symbol} · {interval_names[chart_interval]}",
+                    view_key=str(component_view), viewport_bars=viewport_bars,
+                    follow_latest=follow_latest, full_range=historical,
+                )
+            else:
+                if engine == "الخفيف (TradingView)":
+                    st.caption("يُعرض الشارت الحالي لدعم أداة الرسم أو نوع الرسم أو ضبط المقياس المختار.")
+                figure = price_chart(display_frame, overlays, currency, zones=zones, panel=panel,
+                                     view_key=str(view_key), chart_type=chart_type,
+                                     scenario_levels=chart_levels, full_range=historical,
+                                     workspace_interval=chart_interval, viewport_bars=viewport_bars,
+                                     fit_levels=fit_levels, interaction=interaction)
+                st.plotly_chart(figure, width="stretch", theme=None, config={
+                    "displaylogo": False, "scrollZoom": True, "doubleClick": "reset",
+                    "modeBarButtonsToAdd": ["eraseshape"],
+                }, key="price_chart")
             st.caption(f"{source} · بداية آخر شمعة معروضة {display_frame.index[-1]} · "
                        f"آخر جلب ناجح {received_label} · الفاصل {interval_names[chart_interval]}")
             if st.session_state.chart_stale:

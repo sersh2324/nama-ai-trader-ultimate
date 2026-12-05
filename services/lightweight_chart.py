@@ -1,0 +1,67 @@
+"""Render a price chart with persistent browser-side series."""
+
+import base64
+import gzip
+from pathlib import Path
+
+import numpy as np
+import streamlit as st
+
+
+def chart_payload(frame, *, market_zone, currency, overlays, levels, panel,
+                  title, view_key, viewport_bars, follow_latest, full_range):
+    frame = frame.tail(250)
+    index = frame.index
+    if index.tz is None:
+        index = index.tz_localize(market_zone, ambiguous="infer", nonexistent="shift_forward")
+
+    def number(value):
+        return float(value) if np.isfinite(value) else None
+
+    line_names = [name for name, _ in overlays]
+    if panel:
+        line_names.extend(["RSI"] if panel == "RSI" else ["MACD", "MACD_Signal"])
+    fields = ["Open", "High", "Low", "Close", "Volume", *line_names]
+    rows = []
+    for stamp, values in zip(index, frame.reindex(columns=fields).itertuples(index=False, name=None)):
+        if not all(np.isfinite(value) for value in values[1:4]):
+            continue
+        rows.append([int(stamp.timestamp()), *map(number, values)])
+
+    return dict(rows=rows, lines=line_names, overlays=overlays, levels=levels, panel=panel,
+                zone=market_zone, currency=currency, title=title, viewKey=view_key,
+                viewport=viewport_bars, follow=follow_latest, fullRange=full_range)
+
+
+@st.cache_resource
+def _component():
+    source = Path(__file__).with_suffix(".mjs").read_text(encoding="utf-8")
+    bundled = Path(__file__).with_name("vendor") / "lightweight-charts-5.3.0.mjs.gz"
+    library_url = "data:text/javascript;base64," + base64.b64encode(gzip.decompress(bundled.read_bytes())).decode("ascii")
+    return st.components.v2.component(
+        "nama_lightweight_chart",
+        html="""<div class="nama-chart-shell">
+                  <button class="nama-chart-expand" type="button" aria-expanded="false">تكبير الشارت</button>
+                  <div class="nama-lightweight" role="group"></div>
+                </div>""",
+        js=source.replace("__NAMA_CHART_LIBRARY__", library_url),
+        css="""
+            .nama-lightweight { width: 100%; height: clamp(340px, 65vh, 620px); }
+            .nama-chart-expand {
+                margin: 0 0 .4rem auto; display: block; min-height: 44px;
+                color: #e6edf3; background: #263849; border: 1px solid #506678;
+                border-radius: 8px; padding: .35rem .75rem; cursor: pointer;
+            }
+            .nama-chart-shell.expanded {
+                background: #101922; position: fixed; inset: 3.75rem 0 0; z-index: 10000;
+                padding: max(.5rem, env(safe-area-inset-top)) .5rem .5rem;
+                display: flex; flex-direction: column;
+            }
+            .nama-chart-shell.expanded .nama-lightweight { flex: 1; min-height: 0; }
+        """,
+    )
+
+
+def show_lightweight_chart(frame, **settings):
+    _component()(data=chart_payload(frame, **settings), key="nama_lightweight_workspace",
+                 width="stretch")

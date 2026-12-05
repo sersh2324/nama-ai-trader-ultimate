@@ -1,11 +1,14 @@
 """Read-only US stock bars for the chart workspace."""
 
+import logging
 import os
 
 import pandas as pd
 import requests
 
 from services.market_data import normalize_history
+
+logger = logging.getLogger(__name__)
 
 TIMEFRAMES = {
     "1m": "1Min", "5m": "5Min", "15m": "15Min", "30m": "30Min", "60m": "1Hour",
@@ -48,6 +51,14 @@ def get_alpaca_history(symbol, period, interval):
         timestamps = pd.to_datetime(frame.pop("t"), utc=True, errors="coerce")
         frame.index = pd.DatetimeIndex(timestamps).tz_convert("America/New_York")
         frame = normalize_history(frame.loc[frame.index.notna()].rename(columns=BAR_COLUMNS))
-    except (requests.RequestException, KeyError, TypeError, ValueError):
+    except requests.HTTPError as error:
+        status = error.response.status_code if error.response is not None else "unknown"
+        logger.warning("Alpaca price history HTTP status: %s", status)
+        return pd.DataFrame(), None
+    except requests.RequestException as error:
+        logger.warning("Alpaca price history connection failed: %s", type(error).__name__)
+        return pd.DataFrame(), None
+    except (KeyError, TypeError, ValueError):
+        logger.info("Alpaca price history had no usable bars.")
         return pd.DataFrame(), None
     return frame, feed if not frame.empty else None

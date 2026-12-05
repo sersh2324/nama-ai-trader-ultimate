@@ -71,3 +71,10 @@ def test_chart_uses_live_minute_rows_when_provider_matches(monkeypatch, tmp_path
     assert len(spec["data"][0]["x"]) == 71
     assert any("شمعة قيد التكوّن" in item.value for item in app.caption)
     assert any("102.00" in item.value for item in app.metric)
+
+    app.radio(key="workspace_chart_engine").set_value("الخفيف (TradingView)").run()
+    assert not app.exception
+    [component] = app.get("bidi_component")
+    payload = json.loads(component.proto.json)
+    assert payload["rows"][-1][:5] == [int(now.timestamp()), 100.0, 104.0, 98.0, 102.0]
+    assert payload["zone"] == "America/New_York"
