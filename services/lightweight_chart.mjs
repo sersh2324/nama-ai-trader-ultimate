@@ -48,7 +48,16 @@ function initialize(lib, host, data) {
     for (const [title, price, color] of data.levels) {
         candles.createPriceLine({title, price, color, lineWidth: 1, axisLabelVisible: true});
     }
-    return {chart, layers, viewKey: data.viewKey, rows: []};
+    if (data.markers?.length) {
+        const labels = new Map();
+        for (const [time, label] of data.markers) {
+            labels.set(time, [labels.get(time), label].filter(Boolean).join(" · "));
+        }
+        lib.createSeriesMarkers(candles, [...labels].map(([time, text]) => ({
+            time, position: "aboveBar", shape: "circle", color: "#E8B969", text,
+        })));
+    }
+    return {chart, candles, layers, viewKey: data.viewKey, rows: []};
 }
 
 // Compare by timestamp so a rolling window can append without moving the user's zoom.
@@ -106,11 +115,27 @@ function render(lib, host, data) {
     state.rows = data.rows;
 }
 
-export default function ({data, parentElement}) {
+function priceFromChartClick(candles, {point, paneIndex}) {
+    if (!point || paneIndex !== 0) return null;
+    const price = candles.coordinateToPrice(point.y);
+    return Number.isFinite(price) && price > 0 ? price : null;
+}
+
+export default function ({data, parentElement, setTriggerValue}) {
     const host = parentElement.querySelector(".nama-lightweight");
     if (!host || !data) return;
     const latest = parentElement.querySelector(".nama-chart-latest");
     latest.onclick = () => host.namaChart?.chart.timeScale().scrollToRealTime();
+    const level = parentElement.querySelector(".nama-chart-level");
+    level.hidden = !data.levelScope;
+    if (host.namaLevelScope !== data.levelScope) {
+        host.namaLevelScope = data.levelScope;
+        level.setAttribute("aria-pressed", "false");
+    }
+    level.onclick = () => {
+        const enabled = level.getAttribute("aria-pressed") === "true";
+        level.setAttribute("aria-pressed", String(!enabled));
+    };
     const expand = parentElement.querySelector(".nama-chart-expand");
     expand.onclick = () => {
         const expanded = host.parentElement.classList.toggle("expanded");
@@ -123,7 +148,22 @@ export default function ({data, parentElement}) {
     host.namaRenderToken = renderToken;
     library ??= import(libraryUrl).catch(error => { library = undefined; throw error; });
     library.then(lib => {
-        if (host.isConnected && host.namaRenderToken === renderToken) render(lib, host, data);
+        if (host.isConnected && host.namaRenderToken === renderToken) {
+            render(lib, host, data);
+            const state = host.namaChart;
+            if (state.pickLevel) state.chart.unsubscribeClick(state.pickLevel);
+            state.pickLevel = undefined;
+            if (!data.levelScope) return;
+            state.pickLevel = event => {
+                if (level.getAttribute("aria-pressed") !== "true") return;
+                const price = priceFromChartClick(state.candles, event);
+                if (price === null) return;
+                level.setAttribute("aria-pressed", "false");
+                setTriggerValue("level_pick", {scope: data.levelScope,
+                                              nonce: crypto.randomUUID(), price});
+            };
+            state.chart.subscribeClick(state.pickLevel);
+        }
     }).catch(() => {
         if (host.isConnected && host.namaRenderToken === renderToken) {
             host.namaChart?.chart.remove();

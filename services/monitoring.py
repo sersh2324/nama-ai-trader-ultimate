@@ -69,6 +69,12 @@ def storage():
                 remaining DOUBLE PRECISION NOT NULL, PRIMARY KEY (owner, id)
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS workspace_records (
+                owner TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
+                PRIMARY KEY (owner, kind, id)
+            )
+        """)
         yield connection, marker
 
 

@@ -128,3 +128,25 @@ def get_option_chain(symbol, expiration):
     except Exception:
         return pd.DataFrame(), pd.DataFrame()
     return chain.calls, chain.puts
+
+
+def get_company_calendar(symbol):
+    """Read available ticker calendar dates without treating estimates as confirmed."""
+    try:
+        raw = yf.Ticker(symbol).calendar
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    events = []
+    for key, label in (("Earnings Date", "إعلان النتائج"),
+                       ("Ex-Dividend Date", "تاريخ التداول دون أحقية التوزيع"),
+                       ("Dividend Date", "تاريخ صرف التوزيع")):
+        dates = raw.get(key)
+        if not isinstance(dates, (list, tuple)):
+            dates = [dates]
+        for value in dates:
+            date = pd.to_datetime(value, errors="coerce")
+            if pd.notna(date):
+                events.append((date.date().isoformat(), label))
+    return sorted(set(events))

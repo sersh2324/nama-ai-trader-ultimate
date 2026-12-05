@@ -9,7 +9,7 @@ import streamlit as st
 
 
 def chart_payload(frame, *, market_zone, currency, overlays, levels, panel,
-                  title, view_key, viewport_bars, follow_latest, full_range):
+                  title, view_key, viewport_bars, follow_latest, full_range, events=(), level_scope=None):
     frame = frame.tail(250)
     index = frame.index
     if index.tz is None:
@@ -28,7 +28,11 @@ def chart_payload(frame, *, market_zone, currency, overlays, levels, panel,
             continue
         rows.append([int(stamp.timestamp()), *map(number, values)])
 
-    return dict(rows=rows, lines=line_names, overlays=overlays, levels=levels, panel=panel,
+    starts = {}
+    for stamp in index.tz_convert(market_zone):
+        starts.setdefault(stamp.date().isoformat(), int(stamp.timestamp()))
+    markers = sorted((starts[date], title) for date, title in events if date in starts)
+    return dict(markers=markers, levelScope=level_scope, rows=rows, lines=line_names, overlays=overlays, levels=levels, panel=panel,
                 zone=market_zone, currency=currency, title=title, viewKey=view_key,
                 viewport=viewport_bars, follow=follow_latest, fullRange=full_range)
 
@@ -43,6 +47,7 @@ def _component():
         html="""<div class="nama-chart-shell">
                   <div class="nama-chart-actions">
                     <button class="nama-chart-latest" type="button">العودة لآخر شمعة</button>
+                    <button class="nama-chart-level" type="button" aria-pressed="false">اختيار مستوى</button>
                     <button class="nama-chart-expand" type="button" aria-expanded="false">تكبير الشارت</button>
                   </div>
                   <div class="nama-lightweight" role="group"></div>
@@ -59,6 +64,7 @@ def _component():
                 color: #e6edf3; background: #263849; border: 1px solid #506678;
                 border-radius: 8px; padding: .35rem .75rem; cursor: pointer;
             }
+            .nama-chart-actions [aria-pressed="true"] { border-color: #64E4B5; color: #64E4B5; }
             .nama-chart-shell.expanded {
                 background: #101922; position: fixed; inset: 3.75rem 0 0; z-index: 10000;
                 padding: max(.5rem, env(safe-area-inset-top)) .5rem .5rem;
@@ -70,5 +76,6 @@ def _component():
 
 
 def show_lightweight_chart(frame, **settings):
-    _component()(data=chart_payload(frame, **settings), key="nama_lightweight_workspace",
-                 width="stretch")
+    result = _component()(data=chart_payload(frame, **settings), key="nama_lightweight_workspace",
+                          on_level_pick_change=lambda: None, width="stretch")
+    return result.get("level_pick")

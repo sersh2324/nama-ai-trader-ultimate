@@ -3,8 +3,8 @@ import {readFile} from "node:fs/promises";
 import {test} from "node:test";
 
 const source = await readFile(new URL("../services/lightweight_chart.mjs", import.meta.url), "utf8");
-const {render, updatePlan} = await import(
-    "data:text/javascript;base64," + Buffer.from(source + "\nexport {render, updatePlan};").toString("base64")
+const {render, updatePlan, priceFromChartClick} = await import(
+    "data:text/javascript;base64," + Buffer.from(source + "\nexport {render, updatePlan, priceFromChartClick};").toString("base64")
 );
 
 const row = (time, close) => [time, 10, Math.max(10, close), 9, close, 100];
@@ -49,4 +49,12 @@ test("keeps the user's historical view while newer trades arrive, and switches s
     assert.deepEqual(calls.at(-1), ["visible", visible]);
     render(lib, host, {...options, viewKey: "2222.SR", rows: base});
     assert.equal(calls.filter(([type]) => type === "removed").length, 1);
+});
+
+test("price selection uses the price pane and rejects outside or invalid levels", () => {
+    const series = {coordinateToPrice: y => 120 - y / 2};
+    assert.equal(priceFromChartClick(series, {point: {y: 20}, paneIndex: 0}), 110);
+    assert.equal(priceFromChartClick(series, {point: {y: 20}, paneIndex: 1}), null);
+    assert.equal(priceFromChartClick(series, {point: {y: 500}, paneIndex: 0}), null);
+    assert.equal(priceFromChartClick(series, {paneIndex: 0}), null);
 });
