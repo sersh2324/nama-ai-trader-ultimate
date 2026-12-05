@@ -49,3 +49,25 @@ def test_none_batch_falls_back_and_accepts_price_first_columns(monkeypatch):
     assert histories["2222.SR"]["Close"].iloc[0] == 100
     assert len(errors) == 1 and errors[0].startswith("MISSING:")
     assert m.get_history("MISSING").empty
+
+
+def test_alpaca_http_diagnostic_does_not_log_credentials(monkeypatch, caplog):
+    import requests
+
+    from services import alpaca_data
+
+    monkeypatch.setenv("APCA_API_KEY_ID", "test-private-id")
+    monkeypatch.setenv("APCA_API_SECRET_KEY", "test-private-secret")
+
+    def denied(*args, **kwargs):
+        response = requests.Response()
+        response.status_code = 403
+        response.url = "https://data.alpaca.markets/v2/stocks/bars"
+        response.reason = "test-private-secret"
+        return response
+
+    monkeypatch.setattr(alpaca_data.requests, "get", denied)
+    frame, feed = alpaca_data.get_alpaca_history("AAPL", "7d", "1m")
+    assert frame.empty and feed is None
+    assert "HTTP status: 403" in caplog.text
+    assert "test-private" not in caplog.text
