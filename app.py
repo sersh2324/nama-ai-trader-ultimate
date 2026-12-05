@@ -34,7 +34,7 @@ from services import decision_tools, decision_ui, workspace_tools, workspace_too
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.12.0-beta"
+VERSION = "1.12.1-beta"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -504,14 +504,21 @@ with chart_tab:
                 and not item["disabled"] and item["result"] is None
             )
             if simple:
-                summary = scenario or chart_scenario(analysis_frame, last_bar_closed=last_closed)
+                summary = scenario
+                if summary is None:
+                    base_summary = chart_scenario(analysis_frame, last_bar_closed=last_closed)
+                    if base_summary:
+                        summary = scenario_details(base_summary, analysis_frame, [])
                 with st.container(border=True):
                     st.markdown("**ملخّص السهم**")
                     st.write(f"الاتجاه {summary['trend']}" if summary else "الشموع المكتملة لا تكفي لتحديد الاتجاه.")
+                    summary_direction = direction
+                    if summary and summary_direction is None:
+                        summary_direction = "هبوط" if summary["trend"] == "هابط" else "صعود"
                     setup_for_summary = breakout["levels"] if breakout else (
-                        summary["setups"]["هبوط" if summary["trend"] == "هابط" else "صعود"] if summary else None)
+                        summary["setups"][summary_direction] if summary else None)
                     if setup_for_summary:
-                        down = not breakout and summary["trend"] == "هابط"
+                        down = not breakout and summary_direction == "هبوط"
                         st.write(f"ننتظر إغلاقًا {'تحت' if down else 'فوق'} {setup_for_summary['trigger']:,.4f}.")
                         st.write(f"تُلغى الفكرة بإغلاق {'فوق' if down else 'تحت'} {setup_for_summary['invalidation']:,.4f}.")
             with st.container(horizontal=True, gap="small"):

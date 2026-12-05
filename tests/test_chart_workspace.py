@@ -306,3 +306,26 @@ def test_workspace_scale_uses_visible_candles_without_hiding_history():
     with_levels = price_chart(frame, [], "SAR", workspace_interval="1d",
                               viewport_bars=30, scenario_levels=levels, fit_levels=True)
     assert with_levels.layout.yaxis.range[1] > 35
+
+
+@pytest.mark.parametrize(("closes", "expected"), [
+    (range(100, 170), "ننتظر إغلاقًا فوق 170.0000."),
+    (range(170, 100, -1), "ننتظر إغلاقًا تحت 100.0000."),
+])
+def test_mobile_summary_builds_levels_without_ai_analysis(monkeypatch, tmp_path, closes, expected):
+    st.cache_data.clear()
+    monkeypatch.setattr(portfolio, "DB_PATH", tmp_path / "mobile.db")
+    monkeypatch.setattr(universe, "discover_us", lambda: ({"AAPL": "Apple"}, []))
+    monkeypatch.setattr(alpaca_data, "get_alpaca_history", lambda *_: (bars(closes), "iex"))
+
+    def unused_api(*args, **kwargs):
+        pytest.fail("The mobile summary should render without fetching AI explanations or news.")
+
+    monkeypatch.setattr(market_data, "get_fundamentals_news", unused_api)
+    monkeypatch.setattr(opportunity_explanation, "explain_opportunity", unused_api)
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
+    app.toggle(key="chart_simple").set_value(True).run()
+
+    assert not app.exception
+    assert any(item.value == "**ملخّص السهم**" for item in app.markdown)
+    assert any(item.value == expected for item in app.markdown)
