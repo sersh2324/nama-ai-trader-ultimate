@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from services import breakouts
 from services.indicators import add_indicators
 from strategies.rules import evaluate_strategy
 
@@ -12,23 +13,47 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
     d = add_indicators(raw)
     first_signal = d.index.searchsorted(evaluate_from) if evaluate_from is not None else 59
     trades, i = [], max(59, first_signal)
+    breakout = strategy == breakouts.KEY
     costs = (fee_pct + slippage_pct) / 100.0
     while i + 1 < len(d):
-        sig = evaluate_strategy(d.iloc[:i+1], strategy)
-        if sig["score"] < threshold:
+        if breakout:
+            levels = breakouts.setup_levels(d.iloc[i-20:i])
+            eligible = breakouts.is_breakout(d["Close"].iloc[i], levels)
+            score = None
+        else:
+            score = evaluate_strategy(d.iloc[:i+1], strategy)["score"]
+            eligible = score >= threshold
+        if not eligible:
             i += 1
             continue
         entry_i = i + 1
         entry = float(d["Open"].iloc[entry_i])
         atr = float(d["ATR"].iloc[i])
-        if not np.isfinite(entry) or entry <= 0 or not np.isfinite(atr) or atr <= 0:
+        valid_entry = np.isfinite(entry) and entry > 0
+        if breakout:
+            valid_entry = valid_entry and levels["trigger"] <= entry <= levels["entry_ceiling"]
+        else:
+            valid_entry = valid_entry and np.isfinite(atr) and atr > 0
+        if not valid_entry:
             i += 1
             continue
-        stop, target = max(0, entry-stop_atr*atr), entry+target_atr*atr
+        if not breakout:
+            stop, target = max(0, entry-stop_atr*atr), entry+target_atr*atr
         end_i = min(entry_i + horizon - 1, len(d)-1)
         exit_price, exit_i = float(d["Close"].iloc[end_i]), end_i
         reason = "انتهاء مدة الاحتفاظ" if end_i == entry_i + horizon - 1 else "نهاية البيانات"
         for j in range(entry_i, end_i+1):
+            if breakout:
+                # Close-based events can fill only at the next open.
+                signal = breakouts.closed_exit(d["Close"].iloc[j], levels)
+                if signal and j + 1 < len(d):
+                    exit_i = j + 1
+                    exit_price = float(d["Open"].iloc[exit_i])
+                    if np.isfinite(exit_price) and exit_price > 0:
+                        reason = signal
+                        break
+                    exit_i, exit_price = end_i, float(d["Close"].iloc[end_i])
+                continue
             op, lo, hi = map(float, (d["Open"].iloc[j], d["Low"].iloc[j], d["High"].iloc[j]))
             if 0 < op <= stop:
                 exit_price, exit_i, reason = op, j, "وقف بعد فجوة"
@@ -50,7 +75,7 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
                        "entry": entry, "exit": exit_price,
                        "return_pct": ret*100, "reason": reason,
                        "holding_bars": exit_i-entry_i+1,
-                       "score": sig["score"]})
+                       "score": score})
         i = exit_i + 1
     t = pd.DataFrame(trades)
     if t.empty:

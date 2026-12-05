@@ -1,0 +1,138 @@
+"""Closed-bar rules shared by the opportunity card, event log and historical test."""
+
+from math import isfinite
+
+import pandas as pd
+
+from services.chart_analysis import last_chart_bar_closed
+from services.chart_status import market_calendar
+
+LABEL = "اختراق مقاومة 20 شمعة"
+KEY = "closed_breakout"
+OPEN = "بانتظار التأكيد"
+ENTRY = "تأكدت"
+CANCEL = "أُلغيت"
+EXIT = "إشارة خروج مستقلة"
+STOP = "بلغ الوقف"
+TARGET = "بلغ الهدف"
+EXPIRED = "انتهت المتابعة"
+TERMINAL = {CANCEL, EXIT, STOP, TARGET, EXPIRED}
+HORIZON = 20
+COLORS = (
+    ("trigger", "المقاومة / تأكيد الدخول", "#F4D28B"),
+    ("entry_ceiling", "الحد الأعلى للدخول", "#D4AE6A"),
+    ("invalidation", "الوقف", "#FF8E9D"),
+    ("objective", "الهدف", "#64E4B5"),
+)
+
+
+def completed_bars(frame, symbol, interval, now):
+    """The newest bar is usable only after its scheduled end."""
+    if frame.empty:
+        return frame
+    last = pd.Timestamp(frame.index[-1])
+    saudi = symbol.endswith(".SR")
+    zone = "Asia/Riyadh" if saudi else "America/New_York"
+    last = last.tz_localize(zone) if last.tz is None else last.tz_convert(zone)
+    if interval in ("1d", "1h", "60m", "30m", "15m", "5m", "1m"):
+        calendar = market_calendar("XSAU" if saudi else "XNYS")
+        try:
+            session_end = calendar.session_close(pd.Timestamp(last.date()))
+        except ValueError:
+            return frame.iloc[:-1]
+        if interval == "1d":
+            closed = pd.Timestamp(now) >= session_end
+        else:
+            minutes = 60 if interval == "1h" else int(interval[:-1])
+            closed = pd.Timestamp(now) >= min(last + pd.Timedelta(minutes=minutes), session_end)
+            closed = closed and last < session_end
+    else:
+        closed = last_chart_bar_closed(last, interval, now)
+    return frame if closed else frame.iloc[:-1]
+
+
+def setup_levels(prior):
+    if len(prior) < 20:
+        return None
+    trigger = float(prior["High"].iloc[-20:].max())
+    stop = float(prior["Low"].iloc[-5:].min())
+    if not all(map(isfinite, (trigger, stop))) or not 0 < stop < trigger:
+        return None
+    risk = trigger - stop
+    return dict(trigger=trigger, entry_ceiling=trigger + risk / 4,
+                invalidation=stop, objective=trigger + 2 * risk)
+
+
+def is_breakout(close, levels):
+    return levels is not None and close > levels["trigger"]
+
+
+def make_setup(frame, symbol, period, interval):
+    if len(frame) < 21:
+        return None
+    close = float(frame["Close"].iloc[-1])
+    prior_levels = setup_levels(frame.iloc[:-1])
+    if is_breakout(close, prior_levels):
+        levels = prior_levels
+        state = ENTRY
+    else:
+        levels = setup_levels(frame)
+        if levels is None or not levels["invalidation"] < close <= levels["trigger"]:
+            return None
+        if levels["trigger"] - close > (levels["entry_ceiling"] - levels["trigger"]):
+            return None
+        state = OPEN
+    anchor = pd.Timestamp(frame.index[-1]).isoformat()
+    return dict(symbol=symbol, period=period, interval=interval, anchor=anchor,
+                levels=levels, close=close, state=state)
+
+
+def closed_exit(close, levels):
+    if close <= levels["invalidation"]:
+        return STOP
+    if close >= levels["objective"]:
+        return TARGET
+    if close < levels["trigger"]:
+        return EXIT
+    return None
+
+
+def event(kind, timestamp, close):
+    return {"kind": kind, "at": pd.Timestamp(timestamp).isoformat(), "close": float(close)}
+
+
+def initial_events(item):
+    return [event(ENTRY, item["anchor"], item["close"])] if item["state"] == ENTRY else []
+
+
+def follow(item, frame, previous):
+    """Keep fixed price levels and refuse to infer missed events when history is incomplete."""
+    if previous and previous[-1]["kind"] in TERMINAL:
+        return previous, None
+    anchor = pd.Timestamp(item["anchor"])
+    if (frame.empty or (anchor.tz is None) != (frame.index.tz is None)
+            or anchor not in frame.index):
+        return previous, "تعذّر التحقق من الشمعة المرجعية. عُرضت آخر حالة مؤكدة."
+    events = initial_events(item)
+    state = item["state"]
+    levels = item["levels"]
+    bars = frame.loc[frame.index > anchor, "Close"].head(HORIZON)
+    for timestamp, close in bars.items():
+        kind = None
+        if state == OPEN:
+            if close <= levels["invalidation"]:
+                kind = CANCEL
+            elif is_breakout(close, levels):
+                kind = ENTRY
+        else:
+            kind = closed_exit(close, levels)
+        if kind:
+            events.append(event(kind, timestamp, close))
+            state = kind
+            if kind in TERMINAL:
+                break
+    if state not in TERMINAL and len(bars) == HORIZON:
+        events.append(event(EXPIRED, bars.index[-1], bars.iloc[-1]))
+    if events[:len(previous)] != previous:
+        return previous, "تغيّرت شموع المصدر. عُرضت آخر حالة مؤكدة."
+    return events, None
