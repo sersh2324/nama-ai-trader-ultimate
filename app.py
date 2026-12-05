@@ -30,10 +30,11 @@ from services.symbols import SA, US, company_name
 from strategies.rules import STRATEGIES
 from services.news_engine import classify_headline
 from services.workspace_ui import WORKSPACE_STYLE
+from services import workspace_tools, workspace_tools_ui as workspace_tools_view
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.10.0-beta"
+VERSION = "1.11.0-beta"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -49,6 +50,8 @@ opportunity_to_open = st.session_state.pop("open_breakout", None)
 if opportunity_to_open:
     st.session_state.chart_breakout = opportunity_to_open
     st.session_state.chart_historical = False
+if st.session_state.pop("open_workspace_journal", False):
+    st.session_state.workspace_tab = "المحفظة"
 watch_selection = (opportunity_to_open["symbol"] if opportunity_to_open
                    else st.session_state.pop("open_watch_symbol", None))
 if watch_selection:
@@ -266,6 +269,7 @@ with chart_tab:
         st.info("اختر السوق ثم ابحث عن السهم لعرض الشارت.")
     else:
         st.subheader(company_label(detail_symbol))
+        simple = st.toggle("عرض مبسّط للجوال", key="chart_simple")
         selected_breakout = st.session_state.get("chart_breakout")
         breakout = (selected_breakout if selected_breakout and
                     selected_breakout["symbol"] == detail_symbol else None)
@@ -298,6 +302,7 @@ with chart_tab:
         fit_levels = controls.checkbox("ضم جميع مستويات السيناريو إلى مقياس السعر")
         live = (controls.checkbox("تحديث كل 30 ثانية", value=True, key="chart_live")
                 if can_refresh_live else controls.checkbox("متابعة الأسعار كل دقيقتين", value=False))
+        show_calendar = history_controls.checkbox("تقويم الأحداث على الشارت")
         historical = history_controls.toggle("اختيار تاريخ البداية والنهاية", key="chart_historical", disabled=bool(breakout))
         expected_feed = os.getenv("NAMA_ALPACA_FEED", "iex").strip().lower()
         stream_supported = can_refresh_live and chart_interval == "1m" and expected_feed in FEEDS
@@ -313,6 +318,9 @@ with chart_tab:
             overlays.extend([("EMA20", "#e7ae55"), ("EMA50", "#6299ed"), ("EMA200", "#ac84ee")])
         if bands:
             overlays.extend([("BB_Upper", "#8e9caf"), ("BB_Lower", "#8e9caf")])
+
+        saved_levels = workspace_tools_view.items(owner, "level")
+        events = workspace_tools_view.company_events(detail_symbol) if show_calendar and chart_tab.open else None
 
         @st.fragment(run_every=poll_interval)
         def show_stock_chart():
@@ -394,6 +402,7 @@ with chart_tab:
                 if display_frame.empty:
                     st.info("لا توجد شموع ضمن هذا النطاق.")
                     return
+            chart_mount = st.container() if simple else None
             last = display_frame.iloc[-1]
             previous = analysis_frame["Close"].iloc[-2] if len(analysis_frame) > 1 else None
             change = f"{(last['Close'] / previous - 1):+.2%}" if previous else None
@@ -456,6 +465,22 @@ with chart_tab:
             if breakout:
                 chart_levels = [(label, breakout["levels"][key], color)
                                 for key, label, color in breakouts.COLORS]
+            chart_levels.extend(
+                (item["mode"], item["price"], "#76B2FF") for item in saved_levels.values()
+                if item["symbol"] == detail_symbol and item["interval"] == chart_interval
+                and not item["disabled"] and item["result"] is None
+            )
+            if simple:
+                summary = scenario or chart_scenario(analysis_frame, last_bar_closed=last_closed)
+                with st.container(border=True):
+                    st.markdown("**ملخّص السهم**")
+                    st.write(f"الاتجاه {summary['trend']}" if summary else "الشموع المكتملة لا تكفي لتحديد الاتجاه.")
+                    setup_for_summary = breakout["levels"] if breakout else (
+                        summary["setups"]["هبوط" if summary["trend"] == "هابط" else "صعود"] if summary else None)
+                    if setup_for_summary:
+                        down = not breakout and summary["trend"] == "هابط"
+                        st.write(f"ننتظر إغلاقًا {'تحت' if down else 'فوق'} {setup_for_summary['trigger']:,.4f}.")
+                        st.write(f"تُلغى الفكرة بإغلاق {'فوق' if down else 'تحت'} {setup_for_summary['invalidation']:,.4f}.")
             with st.container(horizontal=True, gap="small"):
                 chart_tools = st.popover("أدوات الشارت")
                 if st.button("إعادة ضبط الشارت"):
@@ -471,7 +496,7 @@ with chart_tab:
             else:
                 follow_latest = False
             view_key = (analysis_key, viewport_bars, fit_levels, chart_type, panel, tuple(overlays),
-                        stream_revision if follow_latest else None,
+                        simple, stream_revision if follow_latest else None,
                         st.session_state.get("chart_view_revision", 0))
             engines = ["الحالي (Plotly)", "الخفيف (TradingView)"]
             saved_engine = st.session_state.setdefault(
@@ -480,18 +505,22 @@ with chart_tab:
                                       index=engines.index(saved_engine) if saved_engine in engines else 0,
                                       key="workspace_chart_engine", on_change=remember_chart_option,
                                       args=("workspace_chart_engine", "chart_engine"))
-            lightweight = (engine == "الخفيف (TradingView)" and chart_type == "شموع"
-                           and interaction == "pan" and not fit_levels)
+            lightweight = (simple or (engine == "الخفيف (TradingView)" and chart_type == "شموع"
+                                      and interaction == "pan" and not fit_levels))
+            chart_mount = chart_mount if chart_mount is not None else st.container()
+            picked = None
             if lightweight:
-                component_view = (analysis_key, viewport_bars, panel, overlays, chart_levels,
-                                  st.session_state.get("chart_view_revision", 0))
-                show_lightweight_chart(
-                    display_frame, market_zone=market_zone, currency=currency,
-                    overlays=overlays, levels=chart_levels, panel=panel,
-                    title=f"شارت {detail_symbol} · {interval_names[chart_interval]}",
-                    view_key=str(component_view), viewport_bars=viewport_bars,
-                    follow_latest=follow_latest, full_range=historical,
-                )
+                component_view = (analysis_key, viewport_bars, panel, overlays, chart_levels, events,
+                                  simple, st.session_state.get("chart_view_revision", 0))
+                with chart_mount:
+                    picked = show_lightweight_chart(
+                        display_frame, market_zone=market_zone, currency=currency,
+                        overlays=overlays, levels=chart_levels, panel=panel, events=events or (),
+                        title=f"شارت {detail_symbol} · {interval_names[chart_interval]}",
+                        view_key=str(component_view), viewport_bars=viewport_bars,
+                        follow_latest=follow_latest, full_range=historical,
+                        level_scope=None if historical else f"{detail_symbol}:{chart_interval}",
+                    )
             else:
                 if engine == "الخفيف (TradingView)":
                     st.caption("يُعرض الشارت الحالي لدعم أداة الرسم أو نوع الرسم أو ضبط المقياس المختار.")
@@ -500,7 +529,13 @@ with chart_tab:
                                      scenario_levels=chart_levels, full_range=historical,
                                      workspace_interval=chart_interval, viewport_bars=viewport_bars,
                                      fit_levels=fit_levels, interaction=interaction)
-                st.plotly_chart(figure, width="stretch", theme=None, config={
+                for day, _ in events or ():
+                    calendar_index = display_frame.index
+                    local = calendar_index.tz_convert(market_zone) if calendar_index.tz else calendar_index
+                    stamps = calendar_index[local.strftime("%Y-%m-%d") == day]
+                    if len(stamps):
+                        figure.add_vline(x=stamps[0], line_dash="dot", line_color="#E8B969", row=1, col=1)
+                chart_mount.plotly_chart(figure, width="stretch", theme=None, config={
                     "displaylogo": False, "scrollZoom": True, "doubleClick": "reset",
                     "modeBarButtonsToAdd": ["eraseshape"],
                 }, key="price_chart")
@@ -513,6 +548,14 @@ with chart_tab:
             if can_refresh_live and not feed:
                 st.info("تعذّرت بيانات Alpaca لهذا السهم أو الفاصل. الشارت يعرض المصدر البديل.")
 
+            if not historical:
+                workspace_tools_view.level_form(owner, detail_symbol, chart_interval, chart_period,
+                                                display_frame, saved_levels, picked)
+            if st.button("احفظ لقطة في مفكّرة الصفقات"):
+                st.session_state.journal_snapshot = workspace_tools.chart_snapshot(
+                    display_frame, detail_symbol, chart_interval, source)
+                st.session_state.open_workspace_journal = True
+                st.rerun()
             analyze_action, refresh_action, watch_action = st.columns([2, 1, 1])
             analyze_action.button("حلّل بالذكاء الاصطناعي", type="primary", width="stretch",
                                   on_click=st.session_state.__setitem__,
@@ -582,6 +625,10 @@ with chart_tab:
                 st.dataframe(display_frame.tail(15), width="stretch")
 
         show_stock_chart()
+        if show_calendar and chart_tab.open:
+            with st.expander("تقويم الشركة · Yahoo Finance", expanded=True):
+                workspace_tools_view.display_events(detail_symbol, events)
+        workspace_tools_view.show_comparison(detail_symbol, "SAR" if detail_symbol.endswith(".SR") else "USD")
 
 tool_options = list(dict.fromkeys(([detail_symbol] if detail_symbol else []) + analysis_options))
 
@@ -615,6 +662,8 @@ with plan_tab:
         st.warning("تحقق من أن الدخول أعلى من وقف الخسارة.")
 
 with portfolio_tab:
+    if portfolio_tab.open:
+        workspace_tools_view.show_journal(owner, detail_symbol)
     show_position_alerts(owner, edit=True, active=portfolio_tab.open)
     st.subheader("المحفظة وسجل الصفقات")
     with st.form("add_trade_form", clear_on_submit=True):
@@ -765,6 +814,7 @@ with news_tab:
         st.caption("تصنيف العناوين بالكلمات المفتاحية استدلال أولي وليس نموذج فهم لغوي أو توصية.")
 
 with alerts_tab:
+    workspace_tools_view.show_levels(owner, alerts_tab.open)
     show_event_log(alerts_tab.open)
     show_position_alerts(owner, edit=False, active=alerts_tab.open)
     st.subheader("التنبيهات")
