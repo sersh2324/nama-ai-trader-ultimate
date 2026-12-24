@@ -48,16 +48,25 @@ function initialize(lib, host, data) {
     for (const [title, price, color] of data.levels) {
         candles.createPriceLine({title, price, color, lineWidth: 1, axisLabelVisible: true});
     }
-    if (data.markers?.length) {
-        const labels = new Map();
-        for (const [time, label] of data.markers) {
-            labels.set(time, [labels.get(time), label].filter(Boolean).join(" · "));
-        }
-        lib.createSeriesMarkers(candles, [...labels].map(([time, text]) => ({
-            time, position: "aboveBar", shape: "circle", color: "#E8B969", text,
-        })));
-    }
     return {chart, candles, layers, viewKey: data.viewKey, rows: []};
+}
+
+function updateMarkers(lib, state, data) {
+    const key = JSON.stringify([data.markers, data.signalMarkers]);
+    if (state.markerKey === key) return;
+    state.markerKey = key;
+    const labels = new Map();
+    for (const [time, label] of data.markers || []) {
+        labels.set(time, [labels.get(time), label].filter(Boolean).join(" · "));
+    }
+    const calendarMarkers = [...labels].map(([time, text]) => ({
+        time, position: "aboveBar", shape: "circle", color: "#E8B969", text,
+    }));
+    const signalMarkers = (data.signalMarkers || []).map(([time, text, position, shape, color]) =>
+        ({time, text, position, shape, color}));
+    const markers = [...calendarMarkers, ...signalMarkers].sort((left, right) => left.time - right.time);
+    if (state.markerLayer) state.markerLayer.setMarkers(markers);
+    else if (markers.length) state.markerLayer = lib.createSeriesMarkers(state.candles, markers);
 }
 
 // Compare by timestamp so a rolling window can append without moving the user's zoom.
@@ -113,6 +122,7 @@ function render(lib, host, data) {
         else if (advanced && visible) scale.setVisibleRange(visible);
     }
     state.rows = data.rows;
+    updateMarkers(lib, state, data);
 }
 
 function priceFromChartClick(candles, {point, paneIndex}) {

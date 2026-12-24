@@ -206,15 +206,32 @@ def breakout_at(frame, symbol, period, interval):
     return breakouts.make_retest(frame, symbol, period, interval)
 
 
+def backtest_bars(symbol, period, interval, strategy, *, load=None):
+    """Freeze each input until a new historical test explicitly refreshes it."""
+    key = (symbol, period, interval, strategy in breakouts.STRATEGIES)
+    snapshots = st.session_state.setdefault("backtest_snapshots", {})
+    if key not in snapshots:
+        raw = (load or get_history)(symbol, period, interval)
+        if key[-1]:
+            raw = breakouts.completed_bars(raw, symbol, interval, pd.Timestamp.now(tz="UTC"))
+        snapshots[key] = raw.copy()
+    return snapshots[key]
+
+
+def backtest_range(bars):
+    if bars.empty:
+        return "غير متاح"
+    return f"{bars.index[0]:%Y-%m-%d} — {bars.index[-1]:%Y-%m-%d}"
+
+
 def show_stress(symbols, strategy, threshold, period, interval, horizon, fee, slippage, holdout):
     with st.expander("اختبار تحمّل الاستراتيجية"):
         key = (tuple(symbols), strategy, threshold, period, interval, horizon, fee, slippage, holdout)
         if st.button("اختبر أثر التكاليف وتأخر الدخول", disabled=not symbols):
             results = []
-            now = pd.Timestamp.now(tz="UTC")
             with st.spinner("جارٍ حساب السيناريوهات…"):
                 for name, symbol in symbols:
-                    bars = breakouts.completed_bars(history(symbol, period, interval), symbol, interval, now)
+                    bars = backtest_bars(symbol, period, interval, strategy)
                     if len(bars) < (86 if holdout else 61):
                         results.append({"السوق": name, "السهم": symbol, "السيناريو": "بيانات غير كافية"})
                         continue
@@ -226,12 +243,14 @@ def show_stress(symbols, strategy, threshold, period, interval, horizon, fee, sl
                         _, stats = run_backtest(bars, strategy, threshold, horizon, total_fee, friction,
                                                 evaluate_from=cutoff, entry_delay=delay)
                         results.append({"السوق": name, "السهم": symbol, "السيناريو": label,
+                                        "نطاق البيانات": backtest_range(bars),
                                         "عدد الصفقات": stats["trades"], "صافي العائد %": stats["net_return_pct"],
                                         "أقصى تراجع %": stats["max_drawdown_pct"]})
             st.session_state.stress_output = (key, results)
         saved = st.session_state.get("stress_output")
         if saved and saved[0] == key:
             st.dataframe(saved[1], hide_index=True, width="stretch")
+        st.caption("تستخدم المقارنة والتحمّل الشموع المحفوظة نفسها لكل سهم. المصدر: Yahoo Finance.")
         st.caption("الرسوم الأعلى تضيف 0.15 نقطة مئوية والانزلاق الأعلى 0.25 نقطة مئوية. التأخر يعني الدخول بعد شمعة إضافية. تُعرض كل عينة سوق على حدة.")
 
 

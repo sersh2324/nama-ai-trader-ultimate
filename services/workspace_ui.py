@@ -39,6 +39,9 @@ WORKSPACE_STYLE = """
     [data-testid="stTabs"] [role="tablist"] { gap: .45rem; }
     [data-testid="stTabs"] [role="tab"] { font-size: .84rem; }
     [data-testid="stMetric"] { padding: .2rem .35rem; }
+    .st-key-chart_actions button, .st-key-chart_rule_controls button,
+    .st-key-chart_rule_controls [role="combobox"] { min-height: 44px; }
+    .st-key-chart_rule_controls [data-testid="stSelectbox"] { min-width: min(14rem, 100%); }
     .st-key-chart_quick_interval [role="radiogroup"] { gap: .24rem; }
     .st-key-chart_quick_interval [role="radiogroup"] label { padding: .3rem .39rem; }
     [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] { gap: .75rem; }
