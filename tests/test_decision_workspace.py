@@ -170,3 +170,40 @@ decision_ui.show_stress([("الأمريكي", "AAPL"), ("السعودي", "2222.
     results = app.session_state.stress_output[1]
     assert len(results) == 10
     assert {row["السوق"] for row in results} == {"الأمريكي", "السعودي"}
+
+
+def test_stress_reuses_history_from_the_primary_backtest(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    baseline = price_bars([100] * 65 + [102, 101.8, 101.7, 100, 98, 100])
+    baseline.loc[baseline.index[66], "Open"] = 101.5
+    calls = []
+
+    def history(symbol, *_):
+        calls.append(symbol)
+        return baseline if calls.count(symbol) == 1 else baseline.iloc[:65]
+
+    monkeypatch.setattr(decision_ui, "get_history", history)
+    app = AppTest.from_string("""
+import streamlit as st
+from services import breakouts, decision_ui
+from services.backtest import run_backtest
+
+symbols = [("الأمريكي", "AAPL"), ("السعودي", "2222.SR")]
+if st.button("Run comparison"):
+    st.session_state["comparison"] = {
+        symbol: run_backtest(decision_ui.backtest_bars(symbol, "1y", "1d", breakouts.KEY),
+                             breakouts.KEY, 70, 15, 0.15, 0.10)[1]
+        for _, symbol in symbols
+    }
+decision_ui.show_stress(symbols, breakouts.KEY, 70, "1y", "1d", 15, 0.15, 0.10, False)
+""").run()
+    app.button[0].click().run()
+    app.button[1].click().run()
+    assert not app.exception
+    assert calls == ["AAPL", "2222.SR"]
+    for row in app.session_state.stress_output[1]:
+        if row["السيناريو"] == "الأساس":
+            expected = app.session_state.comparison[row["السهم"]]
+            assert row["عدد الصفقات"] == expected["trades"] == 1
+            assert row["صافي العائد %"] == expected["net_return_pct"]

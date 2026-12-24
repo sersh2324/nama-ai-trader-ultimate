@@ -26,6 +26,18 @@ COLORS = (
 )
 
 
+def marker_style(kind):
+    if kind == ENTRY:
+        return "belowBar", "arrowUp", "#64E4B5"
+    if kind == EXIT:
+        return "aboveBar", "arrowDown", "#F4D28B"
+    if kind == STOP:
+        return "aboveBar", "arrowDown", "#FF8E9D"
+    if kind == TARGET:
+        return "aboveBar", "square", "#64E4B5"
+    return "aboveBar", "circle", "#D2DCE6"
+
+
 def completed_bars(frame, symbol, interval, now):
     """The newest bar is usable only after its scheduled end."""
     if frame.empty:

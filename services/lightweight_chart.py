@@ -5,11 +5,14 @@ import gzip
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
+
+from services.breakouts import marker_style
 import streamlit as st
 
 
 def chart_payload(frame, *, market_zone, currency, overlays, levels, panel,
-                  title, view_key, viewport_bars, follow_latest, full_range, events=(), level_scope=None):
+                  title, view_key, viewport_bars, follow_latest, full_range, events=(), level_scope=None, signal_events=()):
     frame = frame.tail(250)
     index = frame.index
     if index.tz is None:
@@ -32,7 +35,16 @@ def chart_payload(frame, *, market_zone, currency, overlays, levels, panel,
     for stamp in index.tz_convert(market_zone):
         starts.setdefault(stamp.date().isoformat(), int(stamp.timestamp()))
     markers = sorted((starts[date], title) for date, title in events if date in starts)
-    return dict(markers=markers, levelScope=level_scope, rows=rows, lines=line_names, overlays=overlays, levels=levels, panel=panel,
+    available = {row[0] for row in rows}
+    signal_markers = []
+    for event in signal_events:
+        stamp = pd.Timestamp(event["at"])
+        if stamp.tz is None:
+            stamp = stamp.tz_localize(market_zone)
+        time = int(stamp.timestamp())
+        if time in available:
+            signal_markers.append((time, event["kind"], *marker_style(event["kind"])))
+    return dict(markers=markers, signalMarkers=signal_markers, levelScope=level_scope, rows=rows, lines=line_names, overlays=overlays, levels=levels, panel=panel,
                 zone=market_zone, currency=currency, title=title, viewKey=view_key,
                 viewport=viewport_bars, follow=follow_latest, fullRange=full_range)
 

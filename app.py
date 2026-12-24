@@ -12,7 +12,7 @@ from services.chart_analysis import (chart_scenario, last_chart_bar_closed, rece
 from services.charts import price_chart
 from services.chart_status import chart_status
 from services import breakouts
-from services.breakout_ui import show_card, show_event_log, tracked_opportunities
+from services.breakout_ui import show_card, show_chart_signal, show_event_log, tracked_opportunities
 from services.position_alerts_ui import show_position_alerts
 from services.lightweight_chart import show_lightweight_chart
 from services.live_prices import FEEDS, StockStream, merge_minutes
@@ -34,7 +34,7 @@ from services import decision_tools, decision_ui, workspace_tools, workspace_too
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.12.1-beta"
+VERSION = "1.13.0"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -170,7 +170,6 @@ with market_tab:
 
 with scanner_tab:
     st.subheader('🔎 اكتشاف الفرص — الماسح التلقائي')
-    st.caption('جميع إعدادات الماسح وزر بدء الفحص موجودة في هذا التبويب.')
     st.info(f'السوق: {market} | الشركات المتاحة: {len(options)} | الإطار الزمني: {interval}')
     scan_mode = st.radio('طريقة الفحص', ['تلقائي — دون اختيار أسهم', 'يدوي — الأسهم المختارة'], horizontal=True, key='scan_mode')
     auto_scan = scan_mode.startswith('تلقائي')
@@ -218,7 +217,7 @@ with scanner_tab:
         bar.empty()
         progress_text.empty()
         rows.sort(key=lambda r:r['score'],reverse=True)
-        st.session_state.scan_output = (scan_key, rows, errors, datetime.now().strftime('%Y-%m-%d %H:%M'), snapshots)
+        st.session_state.scan_output = (scan_key, rows, errors, pd.Timestamp.now(tz='Asia/Riyadh').strftime('%Y-%m-%d %H:%M'), snapshots)
         markets_scanned = decision_ui.MARKETS if market == "السوقان معًا" else (market,)
         decision_ui.register_scan(snapshots, interval, period, st.session_state.scan_started_at,
                                   scan_symbols, markets_scanned)
@@ -227,7 +226,10 @@ with scanner_tab:
     results = []
     if scan_completed:
         _, results, errors, scan_time, snapshots = scan_output
-        st.caption(f"آخر فحص: {scan_time} | المطلوب: {len(scan_symbols)} | تم تحليله: {len(results)}")
+        st.caption(f"آخر فحص {scan_time} بتوقيت الرياض · Yahoo Finance · "
+                   f"تم تحليل {len(results)} من {len(scan_symbols)} سهمًا")
+        if len(results) < len(scan_symbols):
+            st.warning(f"تعذّر تحليل {len(scan_symbols) - len(results)} سهمًا بسبب نقص البيانات أو خطأ في جلبها.")
         if errors:
             with st.expander(f'ملاحظات الفحص ({len(errors)})'):
                 st.write('\n'.join(errors[:200]))
@@ -445,20 +447,55 @@ with chart_tab:
             st.metric("إغلاق آخر شمعة معروضة" if historical else "آخر سعر داخل الشمعة",
                       f"{last['Close']:,.2f} {currency}", change,
                       help="التغيّر مقارنة بإغلاق الشمعة السابقة على نفس الفاصل.")
-            quality = chart_status(currency, datetime.now(timezone.utc), historical=historical,
+            now = pd.Timestamp.now(tz="UTC")
+            market_zone = "Asia/Riyadh" if currency == "SAR" else "America/New_York"
+            bar_start = pd.Timestamp(analysis_frame.index[-1])
+            shown_start = pd.Timestamp(display_frame.index[-1])
+            if bar_start.tz is None:
+                bar_start = bar_start.tz_localize(market_zone)
+            if shown_start.tz is None:
+                shown_start = shown_start.tz_localize(market_zone)
+            quality = chart_status(currency, now, historical=historical,
                                    stale=st.session_state.chart_stale, feed=feed,
                                    connection=status, last_trade=latest_trade)
             st.info(f"**{quality}** · {source}")
+            received_at = st.session_state.get("chart_received_at")
+            received_label = (pd.Timestamp(received_at).tz_convert("Asia/Riyadh").strftime("%H:%M:%S")
+                              if received_at else "غير مسجل")
+            shown_at = shown_start.tz_convert("Asia/Riyadh").strftime("%Y-%m-%d %H:%M")
+            st.caption(f"{source} · الفاصل {interval_names[chart_interval]} · بداية آخر شمعة معروضة {shown_at} · "
+                       f"آخر جلب ناجح {received_label} بتوقيت الرياض")
+            if chart_interval == "1m" and quality == "بيانات قد تتأخر":
+                age = max(0, int((now - shown_start).total_seconds() // 60))
+                st.caption(f"مضى {age} دقيقة منذ بداية آخر شمعة معروضة.")
             if live_caption:
                 st.caption(live_caption)
-            received_at = st.session_state.get("chart_received_at")
-            received_label = received_at.strftime("%H:%M:%S UTC") if received_at else "غير مسجل"
             analysis_key = (detail_key, feed, date_range)
-            market_zone = "Asia/Riyadh" if currency == "SAR" else "America/New_York"
-            bar_start = pd.Timestamp(analysis_frame.index[-1])
-            if bar_start.tz is None:
-                bar_start = bar_start.tz_localize(market_zone)
-            last_closed = last_chart_bar_closed(bar_start, chart_interval, datetime.now(timezone.utc))
+            last_closed = last_chart_bar_closed(bar_start, chart_interval, now)
+            setup_for_chart = breakout
+            signal_events = []
+            if not breakout:
+                with st.container(horizontal=True, gap="small", key="chart_rule_controls"):
+                    method = st.selectbox("طريقة تحليل الشارت", list(breakouts.STRATEGIES),
+                                          format_func=breakouts.STRATEGIES.get, key="chart_rule")
+                    run_rules = st.button("حلّل الشارت", type="primary")
+                signal_key = (analysis_key, method)
+                rule_result = st.session_state.get("chart_rule_result")
+                if run_rules:
+                    closed = breakouts.completed_bars(analysis_frame, detail_symbol, chart_interval, now)
+                    find_setup = breakouts.make_retest if method == breakouts.RETEST else breakouts.make_setup
+                    setup_for_chart = find_setup(closed, detail_symbol, chart_period, chart_interval)
+                    st.session_state.chart_rule_result = (signal_key, setup_for_chart)
+                elif rule_result and rule_result[0] == signal_key:
+                    setup_for_chart = rule_result[1]
+                rule_result = st.session_state.get("chart_rule_result")
+                if rule_result and rule_result[0] == signal_key and setup_for_chart is None:
+                    st.info("لا توجد فرصة مطابقة على آخر شمعة مكتملة وفق القاعدة المختارة.")
+            if setup_for_chart:
+                closed = breakouts.completed_bars(analysis_frame, detail_symbol, chart_interval, now)
+                signal_events, warning = breakouts.follow(
+                    setup_for_chart, closed, breakouts.initial_events(setup_for_chart))
+                show_chart_signal(setup_for_chart, signal_events, warning)
             if analyze:
                 scenario = chart_scenario(analysis_frame, last_bar_closed=last_closed)
                 if scenario is None:
@@ -495,8 +532,8 @@ with chart_tab:
                                 ("الإلغاء", setup["invalidation"], "#FF8E9D")]
                 chart_levels.extend((f"الهدف {index}", target, "#64E4B5")
                                     for index, target in enumerate(setup["targets"], 1))
-            if breakout:
-                chart_levels = [(label, breakout["levels"][key], color)
+            if setup_for_chart:
+                chart_levels = [(label, setup_for_chart["levels"][key], color)
                                 for key, label, color in breakouts.COLORS]
             chart_levels.extend(
                 (item["mode"], item["price"], "#76B2FF") for item in saved_levels.values()
@@ -515,10 +552,10 @@ with chart_tab:
                     summary_direction = direction
                     if summary and summary_direction is None:
                         summary_direction = "هبوط" if summary["trend"] == "هابط" else "صعود"
-                    setup_for_summary = breakout["levels"] if breakout else (
+                    setup_for_summary = setup_for_chart["levels"] if setup_for_chart else (
                         summary["setups"][summary_direction] if summary else None)
-                    if setup_for_summary:
-                        down = not breakout and summary_direction == "هبوط"
+                    if setup_for_summary and not setup_for_chart:
+                        down = not setup_for_chart and summary_direction == "هبوط"
                         st.write(f"ننتظر إغلاقًا {'تحت' if down else 'فوق'} {setup_for_summary['trigger']:,.4f}.")
                         st.write(f"تُلغى الفكرة بإغلاق {'فوق' if down else 'تحت'} {setup_for_summary['invalidation']:,.4f}.")
             with st.container(horizontal=True, gap="small"):
@@ -556,6 +593,7 @@ with chart_tab:
                     picked = show_lightweight_chart(
                         display_frame, market_zone=market_zone, currency=currency,
                         overlays=overlays, levels=chart_levels, panel=panel, events=events or (),
+                        signal_events=signal_events,
                         title=f"شارت {detail_symbol} · {interval_names[chart_interval]}",
                         view_key=str(component_view), viewport_bars=viewport_bars,
                         follow_latest=follow_latest, full_range=historical,
@@ -575,12 +613,17 @@ with chart_tab:
                     stamps = calendar_index[local.strftime("%Y-%m-%d") == day]
                     if len(stamps):
                         figure.add_vline(x=stamps[0], line_dash="dot", line_color="#E8B969", row=1, col=1)
+                for record in signal_events:
+                    stamp = pd.Timestamp(record["at"])
+                    if stamp in display_frame.index:
+                        _, _, color = breakouts.marker_style(record["kind"])
+                        figure.add_annotation(x=stamp, y=record["close"], text=record["kind"],
+                                              showarrow=True, arrowcolor=color, font=dict(color=color),
+                                              bgcolor="#101922", row=1, col=1)
                 chart_mount.plotly_chart(figure, width="stretch", theme=None, config={
                     "displaylogo": False, "scrollZoom": True, "doubleClick": "reset",
                     "modeBarButtonsToAdd": ["eraseshape"],
                 }, key="price_chart")
-            st.caption(f"{source} · بداية آخر شمعة معروضة {display_frame.index[-1]} · "
-                       f"آخر جلب ناجح {received_label} · الفاصل {interval_names[chart_interval]}")
             if st.session_state.chart_stale:
                 st.warning("تعذّر تحديث السعر. تظهر آخر بيانات متاحة.")
             elif not historical and (pd.Timestamp.now(tz=market_zone).date() - bar_start.date()).days > 1:
@@ -596,8 +639,9 @@ with chart_tab:
                     display_frame, detail_symbol, chart_interval, source)
                 st.session_state.open_workspace_journal = True
                 st.rerun()
-            analyze_action, refresh_action, watch_action = st.columns([2, 1, 1])
-            analyze_action.button("حلّل بالذكاء الاصطناعي", type="primary", width="stretch",
+            with st.container(horizontal=True, gap="small", key="chart_actions"):
+                analyze_action, refresh_action, watch_action = (st.container(), st.container(), st.container())
+            analyze_action.button("حلّل بالذكاء الاصطناعي", width="stretch",
                                   on_click=st.session_state.__setitem__,
                                   args=("chart_analysis_requested", True))
             refresh_action.button("تحديث الأسعار", width="stretch",
@@ -770,15 +814,17 @@ with backtest_tab:
     bt_key = (tuple(market_symbols), bt_sym, bt_strategy, bt_period, bt_interval, horizon, bt_threshold, fee_pct, slippage_pct, holdout)
     if st.button("تشغيل الاختبار التاريخي", disabled=bt_sym is None and not bt_comparison):
         st.session_state.pop("bt_output", None)
+        st.session_state.pop("bt_comparison", None)
+        st.session_state.pop("stress_output", None)
+        st.session_state.backtest_snapshots = {}
         with st.spinner("جارٍ تحميل البيانات وتشغيل الاختبار..."):
-            now = pd.Timestamp.now(tz="UTC")
             if bt_comparison:
                 comparison = []
                 for name, symbol in market_symbols:
-                    history = breakouts.completed_bars(get_history(symbol, bt_period, bt_interval),
-                                                       symbol, bt_interval, now)
+                    history = decision_ui.backtest_bars(symbol, bt_period, bt_interval, bt_strategy, load=get_history)
                     first = history.index[int(len(history) * 0.70)] if holdout and len(history) >= 86 else None
-                    summary = {"السوق": name, "السهم": symbol, "الشموع المتاحة": len(history)}
+                    summary = {"السوق": name, "السهم": symbol, "الشموع المتاحة": len(history),
+                               "نطاق البيانات": decision_ui.backtest_range(history)}
                     if len(history) >= 61 and (not holdout or first is not None):
                         _, result = run_backtest(history, bt_strategy, bt_threshold, horizon,
                                                  fee_pct, slippage_pct, evaluate_from=first)
@@ -790,21 +836,20 @@ with backtest_tab:
                         summary["الحالة"] = "بيانات غير كافية"
                     comparison.append(summary)
                 st.session_state["bt_comparison"] = (bt_key, comparison)
-            raw = get_history(bt_sym, bt_period, bt_interval) if not bt_comparison else pd.DataFrame()
-            if bt_strategy in breakouts.STRATEGIES and not bt_comparison:
-                raw = breakouts.completed_bars(raw, bt_sym, bt_interval, now)
-            cutoff = raw.index[int(len(raw) * 0.70)] if holdout and len(raw) >= 86 else None
-            if len(raw) < 61 or (holdout and cutoff is None):
-                st.session_state.bt_output = (bt_key, None, None)
             else:
-                trades, stats = run_backtest(raw, bt_strategy, bt_threshold, horizon, fee_pct,
-                                             slippage_pct, evaluate_from=cutoff)
-                stats.update({"start_date": str(cutoff or raw.index[0]), "end_date": str(raw.index[-1])})
-                st.session_state.bt_output = (bt_key, trades, stats)
+                raw = decision_ui.backtest_bars(bt_sym, bt_period, bt_interval, bt_strategy, load=get_history)
+                cutoff = raw.index[int(len(raw) * 0.70)] if holdout and len(raw) >= 86 else None
+                if len(raw) < 61 or (holdout and cutoff is None):
+                    st.session_state.bt_output = (bt_key, None, None)
+                else:
+                    trades, stats = run_backtest(raw, bt_strategy, bt_threshold, horizon, fee_pct,
+                                                 slippage_pct, evaluate_from=cutoff)
+                    stats.update({"start_date": str(cutoff or raw.index[0]), "end_date": str(raw.index[-1])})
+                    st.session_state.bt_output = (bt_key, trades, stats)
     comparison_output = st.session_state.get("bt_comparison")
     if bt_comparison and comparison_output and comparison_output[0] == bt_key:
         st.dataframe(comparison_output[1], hide_index=True, width="stretch")
-        st.caption("المقارنة تخص السهمين المختارين خلال الفترة المحددة.")
+        st.caption("المصدر: Yahoo Finance. يعيد زر تشغيل الاختبار جلب الشموع لكلا السهمين.")
     if not bt_comparison and st.session_state.get("bt_output") and st.session_state.bt_output[0] == bt_key:
         _, trades, stats = st.session_state.bt_output
         if trades is None:
@@ -818,7 +863,7 @@ with backtest_tab:
             cols[0].metric("أقصى تراجع", f"{stats['max_drawdown_pct']}%")
             cols[1].metric("Profit Factor", str(stats["profit_factor"]))
             cols[2].metric("Expectancy", f"{stats['expectancy_pct']}%")
-            st.caption(f"نطاق البيانات {stats['start_date']} إلى {stats['end_date']} · "
+            st.caption(f"Yahoo Finance · نطاق البيانات {stats['start_date']} إلى {stats['end_date']} · "
                        f"الرسوم {fee_pct:.2f}% والانزلاق {slippage_pct:.2f}% لكل صفقة مكتملة.")
             if not trades.empty:
                 equity = (1 + trades["return_pct"] / 100).cumprod().mul(100)

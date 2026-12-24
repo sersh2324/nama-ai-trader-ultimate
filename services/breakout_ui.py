@@ -39,6 +39,22 @@ def tracking_payload(item, events):
     return {"id": key_id(tracking_key(item)), "setup": item, "events": events}
 
 
+def show_chart_signal(item, events, warning):
+    levels = item["levels"]
+    state = events[-1]["kind"] if events else item["state"]
+    reason = REASONS[state]
+    if item.get("strategy") == breakouts.RETEST and state == breakouts.ENTRY:
+        reason = "عاد السعر إلى المقاومة السابقة وأغلق فوقها داخل نطاق الدخول."
+    with st.container(border=True):
+        st.markdown(f"**{state}** · {reason}")
+        st.write(f"الدخول بعد التأكيد {levels['trigger']:,.4f}–{levels['entry_ceiling']:,.4f} · "
+                 f"الوقف {levels['invalidation']:,.4f} · الهدف {levels['objective']:,.4f}")
+        if state == breakouts.ENTRY and events[-1]["close"] > levels["entry_ceiling"]:
+            st.warning("إغلاق التأكيد تجاوز الحد الأعلى لمنطقة الدخول.")
+        if warning:
+            st.warning(warning)
+
+
 def show_card(item, frame, owner=None):
     symbol, interval, levels = item["symbol"], item["interval"], item["levels"]
     tracking = tracked_opportunities(owner)

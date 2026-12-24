@@ -329,3 +329,22 @@ def test_mobile_summary_builds_levels_without_ai_analysis(monkeypatch, tmp_path,
     assert not app.exception
     assert any(item.value == "**ملخّص السهم**" for item in app.markdown)
     assert any(item.value == expected for item in app.markdown)
+
+
+def test_lightweight_signal_markers_use_exact_intraday_candles():
+    from services import breakouts
+    from services.lightweight_chart import chart_payload
+
+    frame = bars([100, 101, 102, 103])
+    frame.index = pd.date_range("2025-01-08 10:00", periods=4, freq="min", tz="Asia/Riyadh")
+    kinds = (breakouts.ENTRY, breakouts.EXIT, breakouts.STOP, breakouts.TARGET)
+    events = [breakouts.event(kind, stamp, close)
+              for kind, stamp, close in zip(kinds, frame.index, frame["Close"])]
+    payload = chart_payload(frame, market_zone="Asia/Riyadh", currency="SAR", overlays=[],
+                            levels=[], panel=None, title="أرامكو", view_key="2222.SR",
+                            viewport_bars=60, follow_latest=True, full_range=False,
+                            signal_events=events)
+    assert [(time, kind) for time, kind, *_ in payload["signalMarkers"]] == [
+        (int(stamp.timestamp()), kind) for stamp, kind in zip(frame.index, kinds)
+    ]
+    assert len({(shape, color) for _, _, _, shape, color in payload["signalMarkers"]}) == 4
