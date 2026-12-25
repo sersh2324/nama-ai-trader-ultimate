@@ -104,7 +104,7 @@ def show_comparison(symbol, currency):
         st.caption(f"Yahoo Finance · {result.index[0].date()} إلى {result.index[-1].date()} · أساس 100 في أول يوم مشترك.")
 
 
-def level_form(owner, symbol, interval, period, frame, defaults, picked=None):
+def level_form(owner, symbol, interval, period, frame, defaults, picked=None, *, suggested=None):
     key = f"level-price-{symbol}-{interval}"
     selected_on_chart = (isinstance(picked, dict) and picked.get("scope") == f"{symbol}:{interval}"
                          and picked.get("nonce") != st.session_state.get("last_picked_level"))
@@ -113,14 +113,18 @@ def level_form(owner, symbol, interval, period, frame, defaults, picked=None):
         if isinstance(price, (float, int)) and 0 < price < float("inf"):
             st.session_state[key] = round(price, 4)
         st.session_state.last_picked_level = picked["nonce"]
+    mode_key = f"level-mode-{symbol}-{interval}"
+    if suggested is not None:
+        st.session_state[key] = round(suggested, 4)
+        st.session_state[mode_key] = tools.ABOVE
     if key not in st.session_state:
         st.session_state[key] = round(float(frame["Close"].iloc[-1]), 4)
-    with st.expander("تنبيه عند مستوى على الشارت", expanded=selected_on_chart):
+    with st.expander("تنبيه عند مستوى على الشارت", expanded=selected_on_chart or suggested is not None):
         storage_caption(owner)
         st.caption("في الشارت الخفيف اضغط «اختيار مستوى» ثم اضغط السعر على الرسم. يمكنك أيضًا كتابة السعر هنا.")
         with st.form(f"level-form-{symbol}-{interval}"):
             price = st.number_input("سعر المستوى", min_value=0.0, format="%.4f", key=key)
-            mode = st.radio("متى يظهر التنبيه؟", tools.LEVEL_MODES, horizontal=True)
+            mode = st.radio("متى يظهر التنبيه؟", tools.LEVEL_MODES, horizontal=True, key=mode_key)
             distance = st.number_input("نسبة الاقتراب من المستوى %", min_value=0.1,
                                        max_value=10.0, value=1.0, step=0.1)
             if st.form_submit_button("حفظ خط التنبيه"):

@@ -164,7 +164,7 @@ def test_chart_first_ai_indicators_and_source_switch(monkeypatch, tmp_path):
     assert history_calls[-1] == ("AAPL", "2y", "1wk")
     next(widget for widget in app.selectbox if widget.label == "نطاق البيانات").select("1y").run()
     assert history_calls[-1] == ("AAPL", "1y", "1wk")
-    button("حلّل بالذكاء الاصطناعي").click().run()
+    button("اشرح المستويات بالذكاء الاصطناعي").click().run()
     assert len(chart()["layout"]["shapes"]) == 6
     next(widget for widget in app.selectbox if widget.label == "نوع الشارت").select("خط").run()
     assert chart()["data"][0]["type"] == "scatter"

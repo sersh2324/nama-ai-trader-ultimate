@@ -12,7 +12,9 @@ from services.chart_analysis import (chart_scenario, last_chart_bar_closed, rece
 from services.charts import price_chart
 from services.chart_status import chart_status
 from services import breakouts
-from services.breakout_ui import show_card, show_chart_signal, show_event_log, tracked_opportunities
+from services.breakout_ui import (follow_action, show_card, show_chart_signal, show_event_log,
+                                  show_telegram_settings, tracked_opportunities)
+from services import opportunity_flow as flow
 from services.position_alerts_ui import show_position_alerts
 from services.lightweight_chart import show_lightweight_chart
 from services.live_prices import FEEDS, StockStream, merge_minutes
@@ -34,7 +36,7 @@ from services import decision_tools, decision_ui, workspace_tools, workspace_too
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -54,6 +56,32 @@ if decision_frame:
     st.session_state.chart_custom_period = False
     st.session_state.pop("chart_breakout", None)
 opportunity_to_open = st.session_state.pop("open_breakout", None)
+linked_id = st.query_params.get("opportunity")
+if linked_id and owner:
+    linked = workspace_tools.records(owner, "breakout").get(linked_id)
+    if linked:
+        stamp = st.query_params.get("event")
+        item = linked["setup"]
+        recorded = {event["at"] for event in flow.timeline(item, linked["events"])}
+        opportunity_to_open = {**item, "focus_at": stamp if stamp in recorded else None}
+    st.query_params.pop("opportunity", None)
+    st.query_params.pop("event", None)
+    if not linked:
+        st.info("تعذّر فتح الفرصة المحفوظة لهذا الحساب.")
+elif linked_id:
+    st.info("سجّل الدخول بالحساب الذي حفظ الفرصة لعرض الرابط.")
+
+preset = st.session_state.pop("open_opportunity_backtest", None)
+if preset:
+    st.session_state.workspace_tab = "المزيد"
+    st.session_state.more_tab = "الاختبار التاريخي"
+    st.session_state.market = "السعودي" if preset["symbol"].endswith(".SR") else "الأمريكي"
+    st.session_state.bt_sym = preset["symbol"]
+    st.session_state.bt_strategy = preset.get("strategy", breakouts.KEY)
+    st.session_state.bt_interval = preset["interval"]
+    st.session_state.bt_period = preset["period"]
+    st.session_state.bt_compare = False
+    st.session_state.bt_context = preset
 if opportunity_to_open:
     st.session_state.chart_breakout = opportunity_to_open
     st.session_state.chart_historical = False
@@ -63,8 +91,8 @@ st.session_state.update(restored_scan)
 if st.session_state.pop("open_workspace_journal", False):
     st.session_state.workspace_tab = "متابعتي"
     st.session_state.follow_tab = "المحفظة"
-watch_selection = (opportunity_to_open["symbol"] if opportunity_to_open
-                   else st.session_state.pop("open_watch_symbol", None))
+requested_symbol = st.session_state.pop("open_watch_symbol", None)
+watch_selection = (opportunity_to_open["symbol"] if opportunity_to_open else requested_symbol) if not preset else None
 if watch_selection:
     st.session_state.workspace_tab = "الشارت"
     st.session_state.last_opened_watch_symbol = watch_selection
@@ -288,42 +316,72 @@ with scanner_tab:
                     for symbol, snapshot in snapshots.items()}
         eligible = [row for row in results
                     if decision_ui.filter_matches(complete[row["symbol"]], row["score"], filters)]
-        with st.expander("اختراق المقاومة وإعادة اختبارها", expanded=True):
-            method = st.radio("نمط فرصة المقاومة", list(breakouts.STRATEGIES),
-                              format_func=breakouts.STRATEGIES.get, horizontal=True)
-            make_setup = breakouts.make_setup if method == breakouts.KEY else breakouts.make_retest
-            setups = {}
-            for row in eligible:
-                symbol = row["symbol"]
-                item = make_setup(complete[symbol], symbol, period, interval)
+        tracked = tracked_opportunities(owner)
+        entries = {}
+        for row in eligible:
+            symbol = row["symbol"]
+            frame = complete[symbol]
+            for rule, find in ((breakouts.KEY, breakouts.make_setup), (breakouts.RETEST, breakouts.make_retest)):
+                item = find(frame, symbol, period, interval)
                 if item:
-                    setups[symbol] = (item, complete[symbol])
-            if setups:
-                symbol = st.selectbox("فرصة اختراق المقاومة", setups, format_func=company_label)
-                show_card(*setups[symbol], owner)
+                    key = flow.tracking_key(item)
+                    entries[rule, symbol, item["anchor"]] = (
+                        flow.current_state(item, tracked.get(key, (None, []))[1]), item, row, frame)
+            if row["score"] >= threshold and row["signal"] != "لا توجد إشارة":
+                entries["scanner", symbol, ""] = ("مرشح تحليلي", None, row, snapshots[symbol])
+        scanned = set(complete)
+        for item, events in tracked.values():
+            symbol = item["symbol"]
+            if symbol in scanned and item["interval"] == interval and not item.get("feed"):
+                rule = item.get("strategy", breakouts.KEY)
+                entries[rule, symbol, item["anchor"]] = (
+                    flow.current_state(item, events), item, None, complete[symbol])
+
+        if entries:
+            st.subheader("نتائج الفرص")
+            state_filter = st.selectbox("حالة الفرصة", ["الكل", breakouts.ENTRY, breakouts.OPEN,
+                                       breakouts.CANCEL, breakouts.EXIT, breakouts.STOP,
+                                       breakouts.TARGET, breakouts.EXPIRED, "مرشح تحليلي"])
+            rule_filter = st.selectbox("نوع الفرصة", ["الكل", *breakouts.STRATEGIES.values(), "المرشح التحليلي"])
+            rank = {breakouts.ENTRY: 0, breakouts.OPEN: 1, "مرشح تحليلي": 2}
+            filtered = sorted(
+                (key for key, (state, _, _, _) in entries.items()
+                 if state_filter in ("الكل", state)
+                 and rule_filter in ("الكل", breakouts.STRATEGIES.get(key[0], "المرشح التحليلي"))),
+                key=lambda key: (rank.get(entries[key][0], 3), key[1], key[0], key[2]),
+            )
+            if filtered:
+                chosen = st.selectbox(
+                    "اختر فرصة لعرض تفاصيلها", filtered,
+                    format_func=lambda key: f"{company_label(key[1])} · {entries[key][0]} · "
+                    f"{breakouts.STRATEGIES.get(key[0], 'المرشح التحليلي')}",
+                )
+                state, item, row, frame = entries[chosen]
+                if item:
+                    st.caption(f"آخر شمعة مكتملة في الفحص · {frame.index[-1]}" if not frame.empty else
+                               "لا توجد شمعة مكتملة جديدة في هذه الدفعة.")
+                    show_card(item, frame, owner)
+                else:
+                    st.caption("مرشح من قواعد الماسح؛ راجع بطاقة السهم لمعرفة شرط التأكيد.")
+                    show_opportunity(row, frame, period, interval)
+                    st.button("اختبر هذه الفرصة", key="backtest_analytical_candidate",
+                              on_click=st.session_state.__setitem__, args=("open_opportunity_backtest", {
+                                  "symbol": row["symbol"], "strategy": row["strategy_key"],
+                                  "period": period, "interval": interval, "anchor": str(frame.index[-1]),
+                              }))
+                with st.expander("مقارنة الفرص"):
+                    st.dataframe([
+                        {"السهم": key[1], "الحالة": entries[key][0],
+                         "الطريقة": breakouts.STRATEGIES.get(key[0], "المرشح التحليلي"),
+                         "سبب الظهور": flow.explain_state(entries[key][1], entries[key][0])
+                         if entries[key][1] else "؛ ".join(entries[key][2]["reasons"]),
+                         "آخر شمعة": str(entries[key][3].index[-1]) if not entries[key][3].empty else "—"}
+                        for key in filtered
+                    ], hide_index=True, width="stretch")
             else:
-                st.info("لم تظهر فرصة مقاومة مطابقة على الشموع المكتملة في هذه الدفعة.")
-        candidates = [r for r in eligible if r["score"] >= threshold and r["signal"] != "لا توجد إشارة"]
-        if candidates:
-            st.subheader("الفرص المطابقة للفلتر")
-            for row in candidates:
-                row.setdefault("pattern", row["strategy"])
-            types = list(dict.fromkeys(row["pattern"] for row in candidates))
-            pattern = st.selectbox("نوع الفرصة", ["الكل", *types])
-            filtered = [row for row in candidates if pattern in ("الكل", row["pattern"])]
-            with st.expander("مقارنة الفرص"):
-                st.dataframe([{"السهم": row["symbol"], "النوع": row["pattern"],
-                               "الإشارة": row["signal"], "درجة القواعد": row["score"],
-                               "سبب الظهور": "؛ ".join(row["reasons"]),
-                               "آخر شمعة": str(snapshots[row["symbol"]].index[-1])}
-                              for row in filtered], hide_index=True, width="stretch")
-                st.caption("الدرجة تعبّر عن تطابق القواعد. الفاصل والمصدر موضحان في بطاقة السهم.")
-            by_symbol = {r["symbol"]: r for r in filtered}
-            selected_opportunity = st.selectbox("اختر فرصة لعرض الشارت", by_symbol,
-                                                format_func=company_label)
-            show_opportunity(by_symbol[selected_opportunity], snapshots[selected_opportunity], period, interval)
+                st.info("لا توجد نتائج لهذه الحالة والطريقة. اختر «الكل» لعرض كل الفرص المتاحة.")
         else:
-            st.info("اكتمل الفحص. ما ظهرت فرص مطابقة لحد التقييم الحالي.")
+            st.info("اكتمل الفحص دون فرص تحقق الشروط أو حد التقييم الحالي.")
         with st.expander("كل نتائج الفحص"):
             table = pd.DataFrame([{k: v for k, v in r.items() if k not in ("reasons", "strategy_key")}
                                   for r in results])
@@ -357,7 +415,8 @@ with chart_tab:
         if breakout:
             method = ("إعادة اختبار المقاومة" if breakout.get("strategy") == breakouts.RETEST
                       else "اختراق المقاومة")
-            st.info(f"مستويات فرصة {method} · {breakout['interval']} · Yahoo Finance")
+            setup_source = f"Alpaca · {breakout['feed'].upper()}" if breakout.get("feed") else "Yahoo Finance"
+            st.info(f"مستويات فرصة {method} · {breakout['interval']} · {setup_source}")
             st.button("إغلاق عرض الفرصة", on_click=lambda: st.session_state.pop("chart_breakout", None))
         quick_periods = {"1m": "7d", "5m": "30d", "15m": "30d", "1h": "60d", "1d": "2y", "1wk": "5y"}
         quick_labels = {"1m": "1 د", "5m": "5 د", "15m": "15 د", "1h": "ساعة", "1d": "يوم", "1wk": "أسبوع"}
@@ -408,7 +467,7 @@ with chart_tab:
 
         @st.fragment(run_every=poll_interval)
         def show_stock_chart():
-            detail_key = (detail_symbol, chart_period, chart_interval, bool(breakout))
+            detail_key = (detail_symbol, chart_period, chart_interval, bool(breakout), breakout.get("feed") if breakout else None)
             refresh = st.session_state.pop("chart_refresh_requested", False)
             analyze = st.session_state.pop("chart_analysis_requested", False)
             detail = st.session_state.get("detail")
@@ -416,10 +475,14 @@ with chart_tab:
             poll_due = poll_interval and monotonic() - fetched_at >= (29 if can_refresh_live else 119)
             if refresh or not detail or detail[0] != detail_key or poll_due:
                 with st.spinner("جارٍ جلب أسعار السهم..."):
-                    raw, feed = ((pd.DataFrame(), None) if breakout else
-                                 get_alpaca_history(detail_symbol, chart_period, chart_interval))
-                    if raw.empty:
-                        raw = get_history(detail_symbol, chart_period, chart_interval)
+                    if breakout and breakout.get("feed"):
+                        feed = breakout["feed"]
+                        raw = monitoring.load_prices(breakout)
+                    else:
+                        raw, feed = ((pd.DataFrame(), None) if breakout else
+                                     get_alpaca_history(detail_symbol, chart_period, chart_interval))
+                        if raw.empty:
+                            raw = get_history(detail_symbol, chart_period, chart_interval)
                     stale = raw.empty and detail and detail[0] == detail_key and not detail[1].empty
                     if not stale:
                         detail = (detail_key, add_indicators(raw), feed)
@@ -486,14 +549,22 @@ with chart_tab:
                 if display_frame.empty:
                     st.info("لا توجد شموع ضمن هذا النطاق.")
                     return
+            focused = breakout.get("focus_at") if breakout else None
+            if focused:
+                window = flow.chart_window(display_frame, focused)
+                if window.empty:
+                    st.warning("شمعة الحدث خارج السجل المتاح من المزوّد.")
+                else:
+                    display_frame = window
+                    st.caption(f"عرض شمعة من سجل القرار · {focused}")
+                if st.button("العودة إلى عرض الفرصة"):
+                    st.session_state.chart_breakout = {**breakout, "focus_at": None}
+                    st.rerun(scope="app")
             chart_mount = st.container() if simple else None
             last = display_frame.iloc[-1]
-            previous = analysis_frame["Close"].iloc[-2] if len(analysis_frame) > 1 else None
+            previous = display_frame["Close"].iloc[-2] if len(display_frame) > 1 else None
             change = f"{(last['Close'] / previous - 1):+.2%}" if previous else None
-            if stream_revision:
-                previous = display_frame["Close"].iloc[-2] if len(display_frame) > 1 else None
-                change = f"{(last['Close'] / previous - 1):+.2%}" if previous else None
-            st.metric("إغلاق آخر شمعة معروضة" if historical else "آخر سعر داخل الشمعة",
+            st.metric("إغلاق آخر شمعة معروضة" if historical or focused else "آخر سعر داخل الشمعة",
                       f"{last['Close']:,.2f} {currency}", change,
                       help="التغيّر مقارنة بإغلاق الشمعة السابقة على نفس الفاصل.")
             now = pd.Timestamp.now(tz="UTC")
@@ -507,16 +578,17 @@ with chart_tab:
             quality = chart_status(currency, now, historical=historical,
                                    stale=st.session_state.chart_stale, feed=feed,
                                    connection=status, last_trade=latest_trade)
-            st.info(f"**{quality}** · {source}")
             received_at = st.session_state.get("chart_received_at")
-            received_label = (pd.Timestamp(received_at).tz_convert("Asia/Riyadh").strftime("%H:%M:%S")
+            received_label = (pd.Timestamp(received_at).tz_convert("Asia/Riyadh").strftime("%Y-%m-%d %H:%M:%S")
                               if received_at else "غير مسجل")
             shown_at = shown_start.tz_convert("Asia/Riyadh").strftime("%Y-%m-%d %H:%M")
-            st.caption(f"{source} · الفاصل {interval_names[chart_interval]} · بداية آخر شمعة معروضة {shown_at} · "
-                       f"آخر جلب ناجح {received_label} بتوقيت الرياض")
-            if chart_interval == "1m" and quality == "بيانات قد تتأخر":
-                age = max(0, int((now - shown_start).total_seconds() // 60))
-                st.caption(f"مضى {age} دقيقة منذ بداية آخر شمعة معروضة.")
+            with st.container(border=True, key="price_data_card"):
+                st.write(f"**{quality}** · {source}")
+                st.caption(f"{source} · الفاصل {interval_names[chart_interval]} · بداية آخر شمعة معروضة {shown_at} · "
+                           f"آخر جلب ناجح {received_label} بتوقيت الرياض")
+                if chart_interval.endswith("m") and chart_interval != "1mo" and not historical and not focused:
+                    age = max(0, int((now - shown_start).total_seconds() // 60))
+                    st.caption(f"مضى {age} دقيقة منذ بداية الشمعة المعروضة.")
             if live_caption:
                 st.caption(live_caption)
             if chart_mount is None:
@@ -536,17 +608,34 @@ with chart_tab:
                     closed = breakouts.completed_bars(analysis_frame, detail_symbol, chart_interval, now)
                     find_setup = breakouts.make_retest if method == breakouts.RETEST else breakouts.make_setup
                     setup_for_chart = find_setup(closed, detail_symbol, chart_period, chart_interval)
+                    if setup_for_chart:
+                        setup_for_chart["feed"] = feed
                     st.session_state.chart_rule_result = (signal_key, setup_for_chart)
                 elif rule_result and rule_result[0] == signal_key:
                     setup_for_chart = rule_result[1]
                 rule_result = st.session_state.get("chart_rule_result")
                 if rule_result and rule_result[0] == signal_key and setup_for_chart is None:
                     st.info("لا توجد فرصة مطابقة على آخر شمعة مكتملة وفق القاعدة المختارة.")
+                    closed = breakouts.completed_bars(analysis_frame, detail_symbol, chart_interval, now)
+                    reference = breakouts.setup_levels(closed)
+                    if reference and method == breakouts.KEY and not historical:
+                        st.caption(f"راقب إغلاق شمعة فوق {reference['trigger']:,.4f}.")
+                        st.button("تابع مستوى التأكيد", key="watch_rule_level", on_click=st.session_state.__setitem__,
+                                  args=("chart_rule_level", (detail_symbol, chart_interval, reference["trigger"])))
+                    elif method == breakouts.RETEST:
+                        st.caption("يلزم اختراق سابق ثم عودة إلى المقاومة وإغلاق فوقها داخل نطاق الدخول.")
+                    st.button("ابحث عن فرص أخرى", on_click=st.session_state.__setitem__,
+                              args=("workspace_tab", "الفرص"))
             if setup_for_chart:
                 closed = breakouts.completed_bars(analysis_frame, detail_symbol, chart_interval, now)
                 signal_events, warning = breakouts.follow(
                     setup_for_chart, closed, breakouts.initial_events(setup_for_chart))
                 show_chart_signal(setup_for_chart, signal_events, warning)
+                if st.button("اختبر هذه الفرصة", key="backtest_chart_opportunity"):
+                    st.session_state.open_opportunity_backtest = setup_for_chart
+                    st.rerun(scope="app")
+                if not historical:
+                    follow_action(setup_for_chart, owner, key_prefix="chart", events=signal_events)
             if analyze:
                 scenario = chart_scenario(analysis_frame, last_bar_closed=last_closed)
                 if scenario is None:
@@ -624,7 +713,7 @@ with chart_tab:
             else:
                 follow_latest = False
             view_key = (analysis_key, viewport_bars, fit_levels, chart_type, panel, tuple(overlays),
-                        simple, stream_revision if follow_latest else None,
+                        simple, focused, stream_revision if follow_latest else None,
                         st.session_state.get("chart_view_revision", 0))
             engines = ["الحالي (Plotly)", "الخفيف (TradingView)"]
             saved_engine = st.session_state.setdefault(
@@ -638,7 +727,7 @@ with chart_tab:
             picked = None
             if lightweight:
                 component_view = (analysis_key, viewport_bars, panel, overlays, chart_levels, events,
-                                  simple, st.session_state.get("chart_view_revision", 0))
+                                  simple, focused, st.session_state.get("chart_view_revision", 0))
                 with chart_mount:
                     picked = show_lightweight_chart(
                         display_frame, market_zone=market_zone, currency=currency,
@@ -646,15 +735,15 @@ with chart_tab:
                         signal_events=signal_events,
                         title=f"شارت {detail_symbol} · {interval_names[chart_interval]}",
                         view_key=str(component_view), viewport_bars=viewport_bars,
-                        follow_latest=follow_latest, full_range=historical,
-                        level_scope=None if historical else f"{detail_symbol}:{chart_interval}",
+                        follow_latest=follow_latest and not focused, full_range=historical or bool(focused),
+                        level_scope=None if historical or focused else f"{detail_symbol}:{chart_interval}",
                     )
             else:
                 if engine == "الخفيف (TradingView)":
                     st.caption("يُعرض الشارت الحالي لدعم أداة الرسم أو نوع الرسم أو ضبط المقياس المختار.")
                 figure = price_chart(display_frame, overlays, currency, zones=zones, panel=panel,
                                      view_key=str(view_key), chart_type=chart_type,
-                                     scenario_levels=chart_levels, full_range=historical,
+                                     scenario_levels=chart_levels, full_range=historical or bool(focused),
                                      workspace_interval=chart_interval, viewport_bars=viewport_bars,
                                      fit_levels=fit_levels, interaction=interaction)
                 for day, _ in events or ():
@@ -681,9 +770,11 @@ with chart_tab:
             if can_refresh_live and not feed:
                 st.info("تعذّرت بيانات Alpaca لهذا السهم أو الفاصل. الشارت يعرض المصدر البديل.")
 
-            if not historical:
+            rule_level = st.session_state.pop("chart_rule_level", None)
+            suggested = rule_level[2] if rule_level and rule_level[:2] == (detail_symbol, chart_interval) else None
+            if not historical and not focused:
                 workspace_tools_view.level_form(owner, detail_symbol, chart_interval, chart_period,
-                                                display_frame, saved_levels, picked)
+                                                display_frame, saved_levels, picked, suggested=suggested)
             if st.button("احفظ لقطة في مفكّرة الصفقات"):
                 st.session_state.journal_snapshot = workspace_tools.chart_snapshot(
                     display_frame, detail_symbol, chart_interval, source)
@@ -691,7 +782,7 @@ with chart_tab:
                 st.rerun()
             with st.container(horizontal=True, gap="small", key="chart_actions"):
                 analyze_action, refresh_action, watch_action = (st.container(), st.container(), st.container())
-            analyze_action.button("حلّل بالذكاء الاصطناعي", width="stretch",
+            analyze_action.button("اشرح المستويات بالذكاء الاصطناعي", width="stretch",
                                   on_click=st.session_state.__setitem__,
                                   args=("chart_analysis_requested", True))
             refresh_action.button("تحديث الأسعار", width="stretch",
@@ -841,17 +932,32 @@ with portfolio_tab:
 
 with backtest_tab:
     st.subheader("الاختبار التاريخي")
-    bt_sym = st.selectbox("رمز الاختبار", tool_options, format_func=company_label, key="bt_sym")
+    context = st.session_state.get("bt_context")
+    context_market = "السعودي" if context and context["symbol"].endswith(".SR") else "الأمريكي"
+    extra = [context["symbol"]] if context and market in (context_market, "السوقان معًا") else []
+    bt_options = list(dict.fromkeys([*tool_options, *extra]))
+    bt_sym = st.selectbox("رمز الاختبار", bt_options, format_func=company_label, key="bt_sym")
     bt_strategy = st.selectbox("استراتيجية الاختبار", [*STRATEGIES, *breakouts.STRATEGIES],
-                               format_func=lambda x: STRATEGIES.get(x) or breakouts.STRATEGIES[x])
-    bt_period = st.selectbox("فترة الاختبار", ["1y","2y","5y"], index=2)
-    bt_interval = st.selectbox("فاصل الاختبار", ["1d","1wk"], index=0)
+                               format_func=lambda x: STRATEGIES.get(x) or breakouts.STRATEGIES[x],
+                               key="bt_strategy")
+    extra_interval = [context["interval"]] if context else []
+    bt_interval = st.selectbox("فاصل الاختبار", list(dict.fromkeys(["1d", "1wk", *extra_interval])),
+                               key="bt_interval")
+    periods_for_bt = (["1d", "5d", "7d"] if bt_interval == "1m" else
+                      ["5d", "30d", "60d"] if bt_interval in ("5m", "15m", "30m") else
+                      ["30d", "60d", "1y", "2y"] if bt_interval in ("1h", "60m") else ["1y", "2y", "5y"])
+    if context and context["interval"] == bt_interval:
+        periods_for_bt = list(dict.fromkeys([*periods_for_bt, context["period"]]))
+    bt_period = st.selectbox("فترة الاختبار", periods_for_bt, index=2, key="bt_period")
+    if context and bt_sym == context["symbol"]:
+        st.caption(f"الاختبار مُعبّأ من فرصة {context['symbol']} المرجعية في {context['anchor']}. "
+                   "تطبّق المحاكاة القاعدة على كامل السجل المحدد من Yahoo Finance.")
     horizon = st.slider("أقصى مدة احتفاظ بالشموع", 2, 60, 15)
     bt_threshold = st.slider("حد الإشارة للاختبار", 50, 95, 70, disabled=bt_strategy in breakouts.STRATEGIES)
     holdout = st.checkbox("قيّم الاستراتيجية على آخر 30% من السجل",
                           help="تُستخدم الشموع الأقدم لتهيئة المؤشرات. يبدأ احتساب الصفقات بعد حد الفصل.")
     compare_markets = st.checkbox("مقارنة سجل سهم سعودي وسهم أمريكي",
-                                  disabled=bt_strategy not in breakouts.STRATEGIES)
+                                  disabled=bt_strategy not in breakouts.STRATEGIES, key="bt_compare")
     bt_comparison = compare_markets and bt_strategy in breakouts.STRATEGIES
     market_symbols = []
     if bt_comparison:
@@ -941,6 +1047,7 @@ with backtest_tab:
                 stress_markets.append((name, symbol))
         decision_ui.show_stress(stress_markets, bt_strategy, bt_threshold, bt_period, bt_interval, horizon,
                                 fee_pct, slippage_pct, holdout)
+        decision_ui.show_rule_performance(fee_pct, slippage_pct, horizon)
 
 with news_tab:
     st.subheader("الأخبار والبيانات الأساسية")
@@ -973,6 +1080,8 @@ with news_tab:
 with alerts_tab:
     workspace_tools_view.show_levels(owner, (alerts_tab.open and follow_tab.open))
     show_event_log((alerts_tab.open and follow_tab.open), owner)
+    if alerts_tab.open and follow_tab.open:
+        show_telegram_settings(owner)
     show_position_alerts(owner, edit=False, active=(alerts_tab.open and follow_tab.open))
     st.subheader("التنبيهات")
     alerts = get_alerts()
