@@ -146,7 +146,9 @@ def show_replay(symbol, currency):
         first = max(first, 20)
         last = min(len(frame)-1, first+119)
         step_key = f"replay-step-{symbol}-{interval}-{date}"
-        autoplay = st.toggle("تشغيل الشموع تلقائيًا", key=f"{step_key}-play")
+        practice = st.toggle("درّبني على تأكيد الاختراق", key=f"{step_key}-practice",
+                             help="اختر إجابتك قبل كشف الشمعة التالية.")
+        autoplay = st.toggle("تشغيل الشموع تلقائيًا", key=f"{step_key}-play", disabled=practice) and not practice
         if not autoplay:
             st.session_state.pop(f"{step_key}-last-tick", None)
 
@@ -167,12 +169,36 @@ def show_replay(symbol, currency):
             a, b, c = st.columns(3)
             a.button("الشمعة السابقة", disabled=autoplay or position <= first, on_click=st.session_state.__setitem__,
                      args=(step_key, max(first, position-1)))
-            b.button("الشمعة التالية", disabled=autoplay or position >= last, on_click=st.session_state.__setitem__,
+            b.button("الشمعة التالية", disabled=practice or autoplay or position >= last,
+                     on_click=st.session_state.__setitem__,
                      args=(step_key, min(last, position+1)))
             c.button("إعادة من البداية", disabled=autoplay, on_click=st.session_state.__setitem__, args=(step_key, first))
             if position == last:
                 st.caption("انتهى المقطع. أوقف التشغيل التلقائي للعودة إلى البداية.")
             revealed = frame.iloc[:position+1]
+            if practice:
+                answer_key = f"{step_key}-answer"
+                feedback = st.session_state.get(answer_key)
+                if feedback and feedback["position"] == position and position > first:
+                    st.write(feedback["text"])
+                reference = breakouts.setup_levels(revealed)
+                if reference and position < last:
+                    resistance = reference["trigger"]
+                    invalidation = reference["invalidation"]
+                    st.caption(f"تأكيد فوق {resistance:,.4f} · إلغاء عند {invalidation:,.4f} أو دونه.")
+                    answer = st.radio("كيف ستتغيّر الحالة عند إغلاق الشمعة التالية؟",
+                                      (breakouts.ENTRY, breakouts.CANCEL, breakouts.OPEN),
+                                      index=None, horizontal=True,
+                                      key=f"{step_key}-choice-{position}")
+                    if st.button("اكشف الشمعة وصحّح إجابتي", disabled=answer is None):
+                        close = float(frame["Close"].iloc[position + 1])
+                        actual = breakouts.pending_state(close, reference)
+                        result = "إجابتك صحيحة." if answer == actual else "الإجابة تختلف عن نتيجة الشمعة."
+                        st.session_state[answer_key] = {"position": position + 1,
+                            "text": f"{result} الحالة: {actual}. الإغلاق {close:,.4f}، التأكيد فوق {resistance:,.4f}، "
+                                    f"والإلغاء عند {invalidation:,.4f} أو دونه."}
+                        st.session_state[step_key] = position + 1
+                        st.rerun(scope="app")
             prior = breakouts.setup_levels(revealed.iloc[:-1])
             signal = breakouts.is_breakout(revealed["Close"].iloc[-1], prior)
             retest = breakouts.retest_levels(revealed)
@@ -252,6 +278,44 @@ def show_stress(symbols, strategy, threshold, period, interval, horizon, fee, sl
             st.dataframe(saved[1], hide_index=True, width="stretch")
         st.caption("تستخدم المقارنة والتحمّل الشموع المحفوظة نفسها لكل سهم. المصدر: Yahoo Finance.")
         st.caption("الرسوم الأعلى تضيف 0.15 نقطة مئوية والانزلاق الأعلى 0.25 نقطة مئوية. التأخر يعني الدخول بعد شمعة إضافية. تُعرض كل عينة سوق على حدة.")
+
+
+def show_rule_performance(fee, slippage, horizon):
+    with st.expander("أداء القواعد حسب السوق", key="rule_performance"):
+        market = st.radio("سوق المقارنة", MARKETS, horizontal=True, key="performance_market")
+        sample = ("2222.SR", "1120.SR", "2010.SR") if market == "السعودي" else ("AAPL", "MSFT", "SPY")
+        rule = st.selectbox("قاعدة الأداء", list(breakouts.STRATEGIES),
+                            format_func=breakouts.STRATEGIES.get, key="performance_rule")
+        period = st.selectbox("سنوات بيانات الأداء", ["2y", "5y"], index=1)
+        holdout = st.checkbox("عرض آخر 30% من السجل فقط", value=True, key="performance_holdout")
+        key = (sample, rule, period, horizon, fee, slippage, holdout)
+        st.caption(f"العينة المحددة: {'، '.join(sample)}. الشموع يومية من Yahoo Finance. "
+                   "تُعرض النتائج لكل سهم على حدة.")
+        if st.button("احسب أداء القاعدة"):
+            report = []
+            with st.spinner("جارٍ اختبار القاعدة على العينة…"):
+                for symbol in sample:
+                    bars = backtest_bars(symbol, period, "1d", rule)
+                    row = {"السهم": symbol, "عدد الشموع المتاحة": len(bars)}
+                    split = int(len(bars) * .70) if holdout else 59
+                    if len(bars) < (86 if holdout else 61):
+                        report.append({**row, "الحالة": "سجل غير كافٍ"})
+                        continue
+                    cutoff = bars.index[split]
+                    _, result = run_backtest(bars, rule, 70, horizon, fee, slippage, evaluate_from=cutoff)
+                    _, delayed = run_backtest(bars, rule, 70, horizon, fee, slippage,
+                                              evaluate_from=cutoff, entry_delay=1)
+                    report.append({**row, "الفترة المقيمة": backtest_range(bars.iloc[split:]),
+                                   "صفقات": result["trades"], "عائد بعد التكاليف %": result["net_return_pct"],
+                                   "أقصى تراجع %": result["max_drawdown_pct"],
+                                   "صفقات عند التأخر": delayed["trades"],
+                                   "عائد عند تأخر شمعة %": delayed["net_return_pct"],
+                                   "الحالة": "عينة صفقات محدودة" if result["trades"] < 10 else "اكتمل"})
+            st.session_state.rule_performance_output = key, report
+        saved = st.session_state.get("rule_performance_output")
+        if saved and saved[0] == key:
+            st.dataframe(saved[1], hide_index=True, width="stretch")
+            st.caption(f"رسوم {fee:.2f}% · انزلاق {slippage:.2f}% لكل صفقة · حد الاحتفاظ {horizon} شمعة.")
 
 
 def show_grid(owner, symbols, label):

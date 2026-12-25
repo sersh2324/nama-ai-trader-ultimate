@@ -124,6 +124,14 @@ def test_decision_replay_and_export_through_streamlit(monkeypatch, tmp_path):
     assert any("شمعة 1 من" in item.value for item in app.caption)
     click("الشمعة التالية")
     assert any("شمعة 2 من" in item.value for item in app.caption)
+    click("إعادة من البداية")
+    next(toggle for toggle in app.toggle if toggle.label == "درّبني على تأكيد الاختراق").set_value(True).run()
+    answer = next(radio for radio in app.radio if radio.label.startswith("كيف ستتغيّر الحالة"))
+    from services.breakouts import ENTRY
+    answer.set_value(ENTRY).run()
+    click("اكشف الشمعة وصحّح إجابتي")
+    assert any("الحالة:" in item.value for item in app.markdown)
+    assert any("شمعة 2 من" in item.value for item in app.caption)
 
 
 def test_saved_filters_today_grid_and_two_market_stress(monkeypatch, tmp_path):

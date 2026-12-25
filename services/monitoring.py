@@ -75,6 +75,13 @@ def storage():
                 PRIMARY KEY (owner, kind, id)
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS opportunity_outbox (
+                owner TEXT NOT NULL, opportunity TEXT NOT NULL, kind TEXT NOT NULL,
+                bar TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL,
+                PRIMARY KEY (owner, opportunity, kind, bar)
+            )
+        """)
         yield connection, marker
 
 

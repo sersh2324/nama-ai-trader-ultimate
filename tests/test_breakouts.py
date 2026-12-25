@@ -109,6 +109,13 @@ def test_app_opens_breakout_chart_and_compares_markets(monkeypatch, tmp_path):
     assert app.session_state["chart_breakout"]["symbol"] == "AAPL"
     assert app.session_state["workspace_tab"] == "الشارت"
     assert any("مستويات فرصة اختراق المقاومة" in widget.value for widget in app.info)
+    app.button(key="backtest_chart_opportunity").click().run()
+    assert not app.exception
+    assert app.session_state.workspace_tab == "المزيد"
+    assert app.session_state.more_tab == "الاختبار التاريخي"
+    assert app.selectbox(key="bt_sym").value == "AAPL"
+    assert app.selectbox(key="bt_strategy").value == breakouts.KEY
+    assert app.selectbox(key="bt_interval").value == "1d"
     click("إغلاق عرض الفرصة")
     strategy = next(widget for widget in app.selectbox if widget.label == "استراتيجية الاختبار")
     strategy.select(breakouts.KEY).run()

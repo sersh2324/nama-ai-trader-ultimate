@@ -106,6 +106,14 @@ def make_setup(frame, symbol, period, interval):
                 levels=levels, close=close, state=state)
 
 
+def pending_state(close, levels):
+    if close <= levels["invalidation"]:
+        return CANCEL
+    if is_breakout(close, levels):
+        return ENTRY
+    return OPEN
+
+
 def closed_exit(close, levels):
     if close <= levels["invalidation"]:
         return STOP
@@ -139,10 +147,9 @@ def follow(item, frame, previous):
     for timestamp, close in bars.items():
         kind = None
         if state == OPEN:
-            if close <= levels["invalidation"]:
-                kind = CANCEL
-            elif is_breakout(close, levels):
-                kind = ENTRY
+            status = pending_state(close, levels)
+            if status != OPEN:
+                kind = status
         else:
             kind = closed_exit(close, levels)
         if kind:
