@@ -80,7 +80,8 @@ def test_mobile_chart_saves_level_and_journal_snapshot(monkeypatch, tmp_path):
     click("حفظ خط التنبيه")
     assert len(app.session_state["guest_workspace_level"]) == 1
     click("احفظ لقطة في مفكّرة الصفقات")
-    assert app.session_state.workspace_tab == "المحفظة"
+    assert app.session_state.workspace_tab == "متابعتي"
+    assert app.session_state.follow_tab == "المحفظة"
     next(box for box in app.text_area if box.label == "سبب الدخول والخطة").set_value("خطة الاختبار")
     click("احفظ خطة الصفقة")
     note = next(iter(app.session_state["guest_workspace_journal"].values()))

@@ -113,6 +113,7 @@ def test_decision_replay_and_export_through_streamlit(monkeypatch, tmp_path):
         next(button for button in app.button if button.label == label).click().run()
         assert not app.exception
 
+    next(button for button in app.button if button.label == "افتح شارت السهم").click().run()
     click("حدّث خريطة القرار")
     assert any(metric.label == "ساعة" and metric.value for metric in app.metric)
     click("عرض ٥ دقائق")

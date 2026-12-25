@@ -65,6 +65,7 @@ def test_chart_uses_live_minute_rows_when_provider_matches(monkeypatch, tmp_path
     live = [(now, 100.0, 104.0, 98.0, 102.0, None, False)]
     monkeypatch.setattr(live_prices.StockStream, "read", lambda *_: ("متصل", live, now))
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
+    next(button for button in app.button if button.label == "افتح شارت السهم").click().run()
     app.radio(key="chart_quick_interval").set_value("1m").run()
     assert not app.exception
     spec = json.loads(app.get("plotly_chart")[0].proto.spec)

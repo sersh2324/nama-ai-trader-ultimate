@@ -34,7 +34,7 @@ from services import decision_tools, decision_ui, workspace_tools, workspace_too
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -43,7 +43,7 @@ CHART_PROMPT = (
 st.set_page_config(page_title="NAMA AI Trader", page_icon="📈", layout="wide",
                    initial_sidebar_state="collapsed")
 initialize()
-st.markdown(WORKSPACE_STYLE, unsafe_allow_html=True)
+st.html(WORKSPACE_STYLE)
 owner = account_owner()
 
 decision_frame = st.session_state.pop("open_decision_frame", None)
@@ -61,15 +61,17 @@ if opportunity_to_open:
 restored_scan = st.session_state.pop("pending_scanner_settings", {})
 st.session_state.update(restored_scan)
 if st.session_state.pop("open_workspace_journal", False):
-    st.session_state.workspace_tab = "المحفظة"
+    st.session_state.workspace_tab = "متابعتي"
+    st.session_state.follow_tab = "المحفظة"
 watch_selection = (opportunity_to_open["symbol"] if opportunity_to_open
                    else st.session_state.pop("open_watch_symbol", None))
 if watch_selection:
-    st.session_state.workspace_tab = "الشارت والتحليل"
+    st.session_state.workspace_tab = "الشارت"
     st.session_state.last_opened_watch_symbol = watch_selection
     st.session_state.market = "السعودي" if watch_selection.endswith(".SR") else "الأمريكي"
 
-market_column, directory_column = st.columns([2, 3], vertical_alignment="bottom")
+with st.container(key="nama_stock_picker"):
+    market_column, directory_column = st.columns([2, 3], vertical_alignment="bottom")
 market = market_column.radio("السوق", ["الأمريكي", "السعودي", "السوقان معًا"],
                             horizontal=True, key="market")
 time_settings = st.sidebar.popover("إعدادات الفترة والفاصل للماسح والأدوات")
@@ -147,14 +149,60 @@ detail_symbol = directory_column.selectbox("بحث باسم الشركة أو ا
                              format_func=company_label, key="detail_sym",
                              placeholder="ابحث عن سهم")
 if discovery_warnings:
-    with st.expander('حالة تحميل دليل الشركات — مصادر بديلة أو أخطاء'):
+    with st.expander("حالة دليل الأسهم"):
         for warning in discovery_warnings:
             st.warning(warning)
 
-chart_tab, scanner_tab, watch_tab, portfolio_tab, market_tab, plan_tab, backtest_tab, news_tab, alerts_tab = st.tabs([
-    "الشارت والتحليل", "اكتشاف الفرص", "المراقبة", "المحفظة", "لوحة السوق",
-    "خطة الصفقة", "الاختبار التاريخي", "الأخبار والأساسيات", "التنبيهات",
-], key="workspace_tab", on_change="rerun")
+
+legacy_tabs = {"الشارت والتحليل": "الشارت", "اكتشاف الفرص": "الفرص",
+               "المراقبة": "متابعتي", "المحفظة": "متابعتي", "التنبيهات": "متابعتي",
+               "لوحة السوق": "المزيد", "الاختبار التاريخي": "المزيد",
+               "خطة الصفقة": "المزيد", "الأخبار والأساسيات": "المزيد"}
+previous_tab = st.session_state.get("workspace_tab")
+if previous_tab in legacy_tabs:
+    next_tab = legacy_tabs[previous_tab]
+    st.session_state.workspace_tab = next_tab
+    if next_tab in ("متابعتي", "المزيد"):
+        st.session_state["follow_tab" if next_tab == "متابعتي" else "more_tab"] = previous_tab
+
+with st.container(key="nama_navigation"):
+    home_tab, chart_tab, scanner_tab, follow_tab, more_tab = st.tabs(
+        ["الرئيسية", "الشارت", "الفرص", "متابعتي", "المزيد"],
+        key="workspace_tab", on_change="rerun",
+    )
+with follow_tab, st.container(key="nama_follow_navigation"):
+    watch_tab, alerts_tab, portfolio_tab = st.tabs(
+        ["المراقبة", "التنبيهات", "المحفظة"], key="follow_tab", on_change="rerun",
+    )
+with more_tab, st.container(key="nama_more_navigation"):
+    market_tab, backtest_tab, plan_tab, news_tab = st.tabs(
+        ["لوحة السوق", "الاختبار التاريخي", "خطة الصفقة", "الأخبار والأساسيات"],
+        key="more_tab", on_change="rerun",
+    )
+
+with home_tab:
+    with st.container(key="nama_home_hero"):
+        st.title("ابدأ بسهم أو ابحث عن فرصة")
+        st.write("اختر السوق والسهم من الأعلى، ثم افتح الشارت أو افحص فرص السوق.")
+        if detail_symbol:
+            st.write(f"**السهم المختار** · {company_label(detail_symbol)}")
+        with st.container(horizontal=True, gap="small"):
+            st.button("افتح شارت السهم", type="primary", disabled=not detail_symbol,
+                      on_click=st.session_state.__setitem__, args=("workspace_tab", "الشارت"))
+            st.button("اكتشف الفرص", on_click=st.session_state.__setitem__,
+                      args=("workspace_tab", "الفرص"))
+    with st.container(horizontal=True, gap="medium", key="nama_home_links"):
+        with st.container(border=True):
+            st.subheader("متابعتي")
+            st.write("أسهمك المحفوظة والتنبيهات وسجل الصفقات اليدوية.")
+            st.button("افتح المتابعة", on_click=st.session_state.__setitem__,
+                      args=("workspace_tab", "متابعتي"))
+        with st.container(border=True):
+            st.subheader("أدوات التحليل")
+            st.write("لوحة السوق والاختبار التاريخي وخطة الصفقة.")
+            st.button("افتح الأدوات", on_click=st.session_state.__setitem__,
+                      args=("workspace_tab", "المزيد"))
+
 
 with market_tab:
     st.subheader("لوحة السوق")
@@ -164,12 +212,13 @@ with market_tab:
     market_metrics[0].metric("الرموز المتاحة", f"{len(options):,}")
     market_metrics[1].metric("أسهم الماسح اليدوي", len(symbols))
     market_metrics[2].metric("السهم المختار", detail_symbol or "—")
-    if market_tab.open:
+    if (market_tab.open and more_tab.open):
         decision_ui.show_market_summary()
         decision_ui.show_grid(owner, list(dict.fromkeys([*popular, *analysis_options])), company_label)
 
 with scanner_tab:
-    st.subheader('🔎 اكتشاف الفرص — الماسح التلقائي')
+    st.subheader('فرص السوق')
+    st.caption('اختر طريقة الفحص واضغط «بدء فحص الفرص». تظهر النتائج أدناه.')
     st.info(f'السوق: {market} | الشركات المتاحة: {len(options)} | الإطار الزمني: {interval}')
     scan_mode = st.radio('طريقة الفحص', ['تلقائي — دون اختيار أسهم', 'يدوي — الأسهم المختارة'], horizontal=True, key='scan_mode')
     auto_scan = scan_mode.startswith('تلقائي')
@@ -185,7 +234,7 @@ with scanner_tab:
     if not scan_symbols:
         st.error('لا توجد رموز للفحص. تحقق من تحميل دليل الشركات، أو أضف رمزًا يدويًا ثم اختر الوضع اليدوي.')
     if auto_scan and discovery_warnings:
-        st.warning('قد تكون القائمة محدودة بسبب تعذر بعض مصادر دليل الشركات. راجع حالة تحميل دليل الشركات أعلاه.')
+        st.warning('قد تكون القائمة محدودة بسبب تعذر بعض مصادر دليل الشركات. راجع حالة دليل الأسهم أعلاه.')
     scan_settings = dict(scanner_style=style, scanner_interval=interval, scanner_period=period,
                          scanner_strategy=strategy_choice, scanner_threshold=threshold)
     filters = decision_ui.scanner_filter(owner, market, scan_settings)
@@ -470,6 +519,8 @@ with chart_tab:
                 st.caption(f"مضى {age} دقيقة منذ بداية آخر شمعة معروضة.")
             if live_caption:
                 st.caption(live_caption)
+            if chart_mount is None:
+                chart_mount = st.container()
             analysis_key = (detail_key, feed, date_range)
             last_closed = last_chart_bar_closed(bar_start, chart_interval, now)
             setup_for_chart = breakout
@@ -584,7 +635,6 @@ with chart_tab:
                                       args=("workspace_chart_engine", "chart_engine"))
             lightweight = (simple or (engine == "الخفيف (TradingView)" and chart_type == "شموع"
                                       and interaction == "pan" and not fit_levels))
-            chart_mount = chart_mount if chart_mount is not None else st.container()
             picked = None
             if lightweight:
                 component_view = (analysis_key, viewport_bars, panel, overlays, chart_levels, events,
@@ -756,10 +806,10 @@ with plan_tab:
         st.warning("تحقق من أن الدخول أعلى من وقف الخسارة.")
 
 with portfolio_tab:
-    if portfolio_tab.open:
+    if (portfolio_tab.open and follow_tab.open):
         workspace_tools_view.show_journal(owner, detail_symbol)
         decision_ui.show_journal_summary(workspace_tools_view.items(owner, "journal").values())
-    show_position_alerts(owner, edit=True, active=portfolio_tab.open)
+    show_position_alerts(owner, edit=True, active=(portfolio_tab.open and follow_tab.open))
     st.subheader("المحفظة وسجل الصفقات")
     with st.form("add_trade_form", clear_on_submit=True):
         c1,c2,c3 = st.columns(3)
@@ -880,7 +930,7 @@ with backtest_tab:
     else:
         st.caption("الإشارة بعد إغلاق الشمعة والدخول في افتتاح الشمعة التالية. عند لمس الوقف والهدف في الشمعة نفسها يُفترض الوقف أولاً.")
     st.caption("الاختبار لا يضمن الأداء المستقبلي.")
-    if backtest_tab.open:
+    if (backtest_tab.open and more_tab.open):
         stress_markets = (market_symbols if bt_comparison else
                           [(decision_tools.market_name(bt_sym), bt_sym)] if bt_sym else [])
         if not bt_comparison and st.checkbox("اختبر التحمّل على سهم من كل سوق"):
@@ -921,9 +971,9 @@ with news_tab:
         st.caption("تصنيف العناوين بالكلمات المفتاحية استدلال أولي وليس نموذج فهم لغوي أو توصية.")
 
 with alerts_tab:
-    workspace_tools_view.show_levels(owner, alerts_tab.open)
-    show_event_log(alerts_tab.open, owner)
-    show_position_alerts(owner, edit=False, active=alerts_tab.open)
+    workspace_tools_view.show_levels(owner, (alerts_tab.open and follow_tab.open))
+    show_event_log((alerts_tab.open and follow_tab.open), owner)
+    show_position_alerts(owner, edit=False, active=(alerts_tab.open and follow_tab.open))
     st.subheader("التنبيهات")
     alerts = get_alerts()
     if not alerts.empty:
@@ -947,7 +997,7 @@ with watch_tab:
                   args=("open_watch_symbol", saved_symbol))
         st.dataframe([{"الرمز": symbol, "السوق": market_name, "تاريخ الإضافة": added_at}
                       for symbol, market_name, added_at in watch], hide_index=True, width="stretch")
-    show_saved_scenarios(owner, active=watch_tab.open)
+    show_saved_scenarios(owner, active=(watch_tab.open and follow_tab.open))
 
 st.divider()
 st.caption(f"NAMA AI Trader · {VERSION} — نظام تحليلي تعليمي. بيانات مجانية قد تكون متأخرة أو غير مكتملة. ليست توصية مالية أو ضماناً للربح. التداول الحقيقي الآلي غير مفعل.")

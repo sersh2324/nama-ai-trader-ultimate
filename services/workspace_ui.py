@@ -34,8 +34,66 @@ WORKSPACE_STYLE = """
 .st-key-scenario_card {
     background: #122730; border-radius: .9rem; border-color: #35545A;
 }
+.st-key-nama_stock_picker {
+    padding: .85rem 1rem;
+    background: #101f29;
+    border: 1px solid #29434c;
+    border-radius: .9rem;
+}
+.st-key-nama_home_hero {
+    padding: clamp(1.2rem, 4vw, 3.5rem);
+    border: 1px solid #345a5e;
+    border-radius: 1.2rem;
+    background: radial-gradient(ellipse at 100% 0%, #183f3d 0%, #10252e 52%, #0d1923 100%);
+}
+.st-key-nama_home_hero h1 { text-align: right; font-size: clamp(1.6rem, 4vw, 2.6rem); line-height: 1.35; }
+.st-key-nama_home_links { direction: rtl; }
+.st-key-nama_home_links h3 { text-align: right; }
+.st-key-nama_navigation [role="tablist"] {
+    direction: rtl;
+    justify-content: space-between;
+    background: #10212b;
+    border: 1px solid #2f4c56;
+    border-radius: .8rem;
+    padding: .25rem .4rem;
+}
+.st-key-nama_navigation [role="tablist"] [role="tab"] {
+    flex: 1;
+    justify-content: center;
+    min-height: 44px;
+    border-radius: .55rem;
+}
+.st-key-nama_navigation [role="tab"][aria-selected="true"] {
+    color: #81edc5;
+    background: #193d37;
+    font-weight: 700;
+}
+.st-key-nama_navigation [role="tab"]:focus-visible,
+.st-key-nama_home_hero button:focus-visible {
+    outline: 2px solid #81edc5;
+    outline-offset: -3px;
+}
 @media (max-width: 640px) {
-    .block-container { padding: 2.8rem .8rem 1rem; }
+    .block-container { padding: 2.8rem .8rem calc(5.4rem + env(safe-area-inset-bottom)); }
+    .st-key-nama_stock_picker { padding: .55rem .65rem; }
+    .st-key-nama_navigation [role="tablist"] {
+        position: fixed !important;
+        z-index: 30;
+        inset: auto .65rem max(.6rem, env(safe-area-inset-bottom)) .65rem;
+        gap: .12rem;
+        padding: .25rem;
+        box-shadow: 0 -8px 26px #081019aa;
+    }
+    .st-key-nama_navigation [role="tablist"] [role="tab"] {
+        min-width: 0;
+        padding-inline: .28rem;
+    }
+    .st-key-nama_navigation :is(.st-key-nama_follow_navigation, .st-key-nama_more_navigation) [role="tablist"] {
+        position: relative !important;
+        inset: auto;
+        z-index: auto;
+        box-shadow: none;
+    }
     [data-testid="stTabs"] [role="tablist"] { gap: .45rem; }
     [data-testid="stTabs"] [role="tab"] { font-size: .84rem; }
     [data-testid="stMetric"] { padding: .2rem .35rem; }
