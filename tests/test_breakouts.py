@@ -83,15 +83,26 @@ def test_app_opens_breakout_chart_and_compares_markets(monkeypatch, tmp_path):
     from streamlit.testing.v1 import AppTest
 
     from services import alpaca_data, market_data, portfolio, universe
+    from services.chart_status import market_calendar
 
     frame = bars([100] * 65 + [102, 102, 100, 98, 101])
     frame.iloc[66, frame.columns.get_loc("Open")] = 101.2
     monkeypatch.setattr(portfolio, "DB_PATH", tmp_path / "test.db")
     monkeypatch.setattr(universe, "discover_us", lambda: ({"AAPL": "Apple"}, []))
     monkeypatch.setattr(universe, "discover_sa", lambda: ({"2222.SR": "أرامكو"}, []))
+    def history(symbol, *_):
+        calendar = market_calendar("XSAU" if symbol.endswith(".SR") else "XNYS")
+        now = pd.Timestamp.now(tz="UTC")
+        session = calendar.date_to_session(pd.Timestamp(now.date()), direction="previous")
+        if calendar.session_close(session) > now:
+            session = calendar.previous_session(session)
+        prices = frame.copy()
+        prices.index = calendar.sessions_window(session, -len(prices))
+        return prices
+
     monkeypatch.setattr(market_data, "get_history_batch",
-                        lambda symbols, *_: ({s: frame for s in symbols}, []))
-    monkeypatch.setattr(market_data, "get_history", lambda *_: frame)
+                        lambda symbols, *_: ({s: history(s) for s in symbols}, []))
+    monkeypatch.setattr(market_data, "get_history", history)
     monkeypatch.setattr(market_data, "get_fundamentals_news", lambda *_: ({}, []))
     monkeypatch.setattr(alpaca_data, "get_alpaca_history", lambda *_: (pd.DataFrame(), None))
 

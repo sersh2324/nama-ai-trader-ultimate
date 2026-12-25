@@ -132,6 +132,13 @@ def test_decision_replay_and_export_through_streamlit(monkeypatch, tmp_path):
     click("اكشف الشمعة وصحّح إجابتي")
     assert any("الحالة:" in item.value for item in app.markdown)
     assert any("شمعة 2 من" in item.value for item in app.caption)
+    event_date = frame.index[-1].date()
+    app.session_state.replay_event = ("AAPL", event_date)
+    app.run()
+    assert not app.exception
+    assert app.selectbox(key="replay_interval").value == "1d"
+    assert app.selectbox(key="replay-date-AAPL-1d").value == frame.index[-2].date()
+    assert any(toggle.value for toggle in app.toggle if toggle.label == "درّبني على تأكيد الاختراق")
 
 
 def test_saved_filters_today_grid_and_two_market_stress(monkeypatch, tmp_path):

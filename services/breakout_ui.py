@@ -3,7 +3,7 @@ import os
 import pandas as pd
 import streamlit as st
 
-from services import breakouts, opportunity_flow as flow, workspace_tools_ui as storage
+from services import breakouts, signal_ledger, signal_quality, opportunity_flow as flow, workspace_tools_ui as storage
 from services import opportunity_notifications as notifications
 from services.monitoring import load_prices
 from services.charts import price_chart
@@ -120,15 +120,20 @@ def show_event_log(active, owner=None):
         if active and (not events or events[-1]["kind"] not in breakouts.TERMINAL):
             price_key = key if item.get("feed") else (symbol, period, interval)
             previous = events
-            events, warning = breakouts.follow(item, prices[price_key], previous)
+            frame = prices[price_key]
+            quality = signal_quality.assess(symbol, interval, frame, now, feed=item.get("feed"))
+            events, warning = (breakouts.follow(item, frame, previous) if quality.usable
+                               else (previous, quality.status))
             if events != previous:
+                evidence = signal_ledger.observations(item, events, frame, now)
                 if owner:
                     if not notifications.update_tracking(owner, tracking_payload(item, previous),
-                                                         tracking_payload(item, events)):
+                                                         tracking_payload(item, events), evidence=evidence):
                         warning = "تغيّر السجل في جلسة أخرى."
                         events = previous
                 else:
                     st.session_state["breakout_tracking"][key] = (item, events)
+                    signal_ledger.save(owner, evidence)
             if warning:
                 st.warning(f"{symbol} · {warning}")
         timelines[key] = (item, flow.timeline(item, events))

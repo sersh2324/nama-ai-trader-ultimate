@@ -82,6 +82,13 @@ def storage():
                 PRIMARY KEY (owner, opportunity, kind, bar)
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS signal_ledger (
+                owner TEXT NOT NULL, opportunity TEXT NOT NULL, state TEXT NOT NULL,
+                bar TEXT NOT NULL, observed TEXT NOT NULL, payload TEXT NOT NULL,
+                PRIMARY KEY (owner, opportunity, state, bar)
+            )
+        """)
         yield connection, marker
 
 
