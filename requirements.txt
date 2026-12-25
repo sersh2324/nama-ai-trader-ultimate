@@ -1,3 +1,4 @@
+# Managed by Streamlit Community Cloud. This release needs a fresh process for the updated services.
 streamlit==1.68.0
 pandas>=2.0
 numpy>=1.24

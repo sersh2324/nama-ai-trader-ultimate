@@ -124,11 +124,17 @@ def show_analysis_export(frame, symbol, interval, currency, source, levels, reas
 
 
 def show_replay(symbol, currency):
-    with st.expander("إعادة تشغيل الشارت"):
-        interval = st.selectbox("فاصل إعادة التشغيل", ["5m", "1h", "1d"])
+    pending = st.session_state.get("replay_event")
+    event_date = pending[1] if pending and pending[0] == symbol else None
+    with st.expander("إعادة تشغيل الشارت", expanded=bool(event_date)):
+        if event_date:
+            st.session_state.replay_interval = "1d"
+            st.session_state.pop("replay_event")
+        interval = st.selectbox("فاصل إعادة التشغيل", ["5m", "1h", "1d"], key="replay_interval")
         period = tools.TIMEFRAMES[interval][1]
         key = symbol, interval
-        if st.button("حمّل سجل إعادة التشغيل"):
+        manual_load = st.button("حمّل سجل إعادة التشغيل")
+        if manual_load or event_date:
             with st.spinner("جارٍ تحميل السجل…"):
                 frame = breakouts.completed_bars(history(symbol, period, interval), symbol, interval,
                                                  pd.Timestamp.now(tz="UTC"))
@@ -141,7 +147,21 @@ def show_replay(symbol, currency):
             st.info("السجل غير كافٍ لإعادة التشغيل.")
             return
         dates = list(dict.fromkeys(frame.index[20:].date))[::-1]
-        date = st.selectbox("جلسة البداية", dates, index=min(1, len(dates)-1))
+        date_key = f"replay-date-{symbol}-{interval}"
+        if event_date:
+            prior = [day for day in dates if day < event_date]
+            if not prior or event_date > dates[0] or event_date < dates[-1]:
+                st.info("تاريخ الحدث خارج سجل التدريب المتاح.")
+            else:
+                st.session_state[date_key] = prior[0]
+                selected_step = f"replay-step-{symbol}-{interval}-{prior[0]}"
+                st.session_state.pop(selected_step, None)
+                st.session_state[f"{selected_step}-practice"] = True
+                st.caption(f"التدريب يبدأ من آخر جلسة قبل {event_date}.")
+        date = st.selectbox("جلسة البداية", dates, index=None if date_key in st.session_state else min(1, len(dates)-1),
+                            key=date_key)
+        if date is None:
+            return
         first = next(index for index, day in enumerate(frame.index.date) if day == date)
         first = max(first, 20)
         last = min(len(frame)-1, first+119)

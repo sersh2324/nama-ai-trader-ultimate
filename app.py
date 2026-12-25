@@ -15,6 +15,7 @@ from services import breakouts
 from services.breakout_ui import (follow_action, show_card, show_chart_signal, show_event_log,
                                   show_telegram_settings, tracked_opportunities)
 from services import opportunity_flow as flow
+from services import research_ui, signal_ledger, signal_quality
 from services.position_alerts_ui import show_position_alerts
 from services.lightweight_chart import show_lightweight_chart
 from services.live_prices import FEEDS, StockStream, merge_minutes
@@ -36,7 +37,7 @@ from services import decision_tools, decision_ui, workspace_tools, workspace_too
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -266,10 +267,11 @@ with scanner_tab:
     scan_settings = dict(scanner_style=style, scanner_interval=interval, scanner_period=period,
                          scanner_strategy=strategy_choice, scanner_threshold=threshold)
     filters = decision_ui.scanner_filter(owner, market, scan_settings)
-    scan_key = (market, style, interval, period, strategy_choice, threshold, tuple(scan_symbols))
+    text_filter = research_ui.review_filter(market, interval)
+    scan_key = (market, style, interval, period, strategy_choice, threshold, tuple(scan_symbols), text_filter)
     if st.button('🔎 بدء فحص الفرص', type='primary', disabled=not scan_symbols):
-        rows, errors, snapshots = [], [], {}
-        st.session_state.scan_started_at = pd.Timestamp.now(tz="UTC")
+        rows, errors, snapshots, usable, evidence, health = [], [], {}, {}, [], {}
+        st.session_state.scan_started_at = scan_started = pd.Timestamp.now(tz="UTC")
         bar = st.progress(0)
         progress_text = st.empty()
         for start in range(0,len(scan_symbols),15):
@@ -277,13 +279,32 @@ with scanner_tab:
             progress_text.caption(f"جارٍ فحص {min(start+len(batch),len(scan_symbols))} من {len(scan_symbols)} رمزًا")
             histories,batch_errors=get_history_batch(batch,period,interval)
             errors.extend(batch_errors)
+            daily = histories if interval == "1d" else {}
+            if text_filter and text_filter.trend and interval != "1d":
+                daily, daily_errors = get_history_batch(batch, "6mo", "1d")
+                errors.extend(daily_errors)
             for sym in batch:
                 try:
-                    result=analyze_symbol(sym,histories.get(sym),style,strategy_choice)
+                    closed = breakouts.completed_bars(histories.get(sym, pd.DataFrame()), sym, interval, scan_started)
+                    quality = signal_quality.assess(sym, interval, closed, scan_started)
+                    health[sym] = quality.status
+                    if not quality.usable:
+                        continue
+                    usable[sym] = closed
+                    if text_filter and not research_ui.shows_match(
+                            text_filter, closed, daily.get(sym, pd.DataFrame()), sym, scan_started):
+                        continue
+                    result = analyze_symbol(sym, closed, style, strategy_choice)
                     if result:
                         snapshots[sym] = result.pop('frame').tail(80).copy()
                         result['company']=universe.get(sym,company_name(sym))
                         rows.append(result)
+                        if decision_ui.filter_matches(closed, result["score"], filters):
+                            for find in (breakouts.make_setup, breakouts.make_retest):
+                                item = find(closed, sym, period, interval)
+                                if item:
+                                    item["rule_version"] = signal_ledger.RULE_VERSION
+                                    evidence.extend(signal_ledger.observations(item, [], closed, scan_started))
                         if result['score'] >= threshold:
                             add_alert(sym,result['score'],result['signal'],result['strategy'],'؛ '.join(result['reasons']))
                     elif sym in histories:
@@ -294,19 +315,26 @@ with scanner_tab:
         bar.empty()
         progress_text.empty()
         rows.sort(key=lambda r:r['score'],reverse=True)
-        st.session_state.scan_output = (scan_key, rows, errors, pd.Timestamp.now(tz='Asia/Riyadh').strftime('%Y-%m-%d %H:%M'), snapshots)
+        st.session_state.scan_output = (scan_key, rows, errors, pd.Timestamp.now(tz='Asia/Riyadh').strftime('%Y-%m-%d %H:%M'), snapshots, health)
+        evidence.extend(signal_ledger.reassess(signal_ledger.recent(owner), usable, interval, scan_started))
+        signal_ledger.save(owner, evidence)
         markets_scanned = decision_ui.MARKETS if market == "السوقان معًا" else (market,)
         decision_ui.register_scan(snapshots, interval, period, st.session_state.scan_started_at,
                                   scan_symbols, markets_scanned)
     scan_output = st.session_state.get("scan_output")
-    scan_completed = scan_output is not None and scan_output[0] == scan_key
+    scan_completed = scan_output is not None and len(scan_output) == 6 and scan_output[0] == scan_key
     results = []
     if scan_completed:
-        _, results, errors, scan_time, snapshots = scan_output
+        _, results, errors, scan_time, snapshots, health = scan_output
         st.caption(f"آخر فحص {scan_time} بتوقيت الرياض · Yahoo Finance · "
                    f"تم تحليل {len(results)} من {len(scan_symbols)} سهمًا")
-        if len(results) < len(scan_symbols):
-            st.warning(f"تعذّر تحليل {len(scan_symbols) - len(results)} سهمًا بسبب نقص البيانات أو خطأ في جلبها.")
+        if health:
+            with st.expander("حالة البيانات حسب السوق"):
+                st.dataframe([{"السوق": "السعودي" if sym.endswith(".SR") else "الأمريكي",
+                               "الرمز": sym, "البيانات": status} for sym, status in health.items()],
+                             hide_index=True, width="stretch")
+        if not results:
+            st.caption("قد يستبعد الفحص بيانات متقادمة أو أسهمًا لم تطابق الشروط المفعلة.")
         if errors:
             with st.expander(f'ملاحظات الفحص ({len(errors)})'):
                 st.write('\n'.join(errors[:200]))
@@ -314,8 +342,13 @@ with scanner_tab:
         now = st.session_state.get("scan_started_at", pd.Timestamp.now(tz="UTC"))
         complete = {symbol: breakouts.completed_bars(snapshot, symbol, interval, now)
                     for symbol, snapshot in snapshots.items()}
-        eligible = [row for row in results
-                    if decision_ui.filter_matches(complete[row["symbol"]], row["score"], filters)]
+        checked_at = pd.Timestamp.now(tz="UTC")
+        current_symbols = {symbol for symbol, frame in complete.items()
+                           if signal_quality.assess(symbol, interval, frame, checked_at).usable}
+        if len(current_symbols) < len(complete):
+            st.info("تقادم سعر بعض نتائج الفحص السابق. أعد الفحص لإظهار الفرص التي تتوفر لها شموع حديثة.")
+        eligible = [row for row in results if row["symbol"] in current_symbols
+                    and decision_ui.filter_matches(complete[row["symbol"]], row["score"], filters)]
         tracked = tracked_opportunities(owner)
         entries = {}
         for row in eligible:
@@ -324,12 +357,13 @@ with scanner_tab:
             for rule, find in ((breakouts.KEY, breakouts.make_setup), (breakouts.RETEST, breakouts.make_retest)):
                 item = find(frame, symbol, period, interval)
                 if item:
+                    item["rule_version"] = signal_ledger.RULE_VERSION
                     key = flow.tracking_key(item)
                     entries[rule, symbol, item["anchor"]] = (
                         flow.current_state(item, tracked.get(key, (None, []))[1]), item, row, frame)
             if row["score"] >= threshold and row["signal"] != "لا توجد إشارة":
                 entries["scanner", symbol, ""] = ("مرشح تحليلي", None, row, snapshots[symbol])
-        scanned = set(complete)
+        scanned = current_symbols
         for item, events in tracked.values():
             symbol = item["symbol"]
             if symbol in scanned and item["interval"] == interval and not item.get("feed"):
@@ -582,8 +616,14 @@ with chart_tab:
             received_label = (pd.Timestamp(received_at).tz_convert("Asia/Riyadh").strftime("%Y-%m-%d %H:%M:%S")
                               if received_at else "غير مسجل")
             shown_at = shown_start.tz_convert("Asia/Riyadh").strftime("%Y-%m-%d %H:%M")
+            completed = breakouts.completed_bars(analysis_frame, detail_symbol, chart_interval, now)
+            data_quality = signal_quality.assess(detail_symbol, chart_interval, completed, now, feed=feed,
+                                                 stale=st.session_state.chart_stale,
+                                                 live_trade=quality == "لحظي · صفقة حديثة")
             with st.container(border=True, key="price_data_card"):
                 st.write(f"**{quality}** · {source}")
+                if not historical and not focused and data_quality.status != quality:
+                    st.caption(data_quality.status)
                 st.caption(f"{source} · الفاصل {interval_names[chart_interval]} · بداية آخر شمعة معروضة {shown_at} · "
                            f"آخر جلب ناجح {received_label} بتوقيت الرياض")
                 if chart_interval.endswith("m") and chart_interval != "1mo" and not historical and not focused:
@@ -601,7 +641,7 @@ with chart_tab:
                 with st.container(horizontal=True, gap="small", key="chart_rule_controls"):
                     method = st.selectbox("طريقة تحليل الشارت", list(breakouts.STRATEGIES),
                                           format_func=breakouts.STRATEGIES.get, key="chart_rule")
-                    run_rules = st.button("حلّل الشارت", type="primary")
+                    run_rules = st.button("حلّل الشارت", type="primary", disabled=not historical and not data_quality.usable)
                 signal_key = (analysis_key, method)
                 rule_result = st.session_state.get("chart_rule_result")
                 if run_rules:
@@ -610,6 +650,9 @@ with chart_tab:
                     setup_for_chart = find_setup(closed, detail_symbol, chart_period, chart_interval)
                     if setup_for_chart:
                         setup_for_chart["feed"] = feed
+                        setup_for_chart["rule_version"] = signal_ledger.RULE_VERSION
+                        if not historical:
+                            signal_ledger.save(owner, signal_ledger.observations(setup_for_chart, [], closed, now))
                     st.session_state.chart_rule_result = (signal_key, setup_for_chart)
                 elif rule_result and rule_result[0] == signal_key:
                     setup_for_chart = rule_result[1]
@@ -628,13 +671,15 @@ with chart_tab:
                               args=("workspace_tab", "الفرص"))
             if setup_for_chart:
                 closed = breakouts.completed_bars(analysis_frame, detail_symbol, chart_interval, now)
-                signal_events, warning = breakouts.follow(
-                    setup_for_chart, closed, breakouts.initial_events(setup_for_chart))
+                signal_events = breakouts.initial_events(setup_for_chart)
+                warning = data_quality.status if not data_quality.usable and not historical and not focused else None
+                if warning is None:
+                    signal_events, warning = breakouts.follow(setup_for_chart, closed, signal_events)
                 show_chart_signal(setup_for_chart, signal_events, warning)
                 if st.button("اختبر هذه الفرصة", key="backtest_chart_opportunity"):
                     st.session_state.open_opportunity_backtest = setup_for_chart
                     st.rerun(scope="app")
-                if not historical:
+                if not historical and data_quality.usable:
                     follow_action(setup_for_chart, owner, key_prefix="chart", events=signal_events)
             if analyze:
                 scenario = chart_scenario(analysis_frame, last_bar_closed=last_closed)
@@ -839,7 +884,7 @@ with chart_tab:
                     else:
                         st.caption("الشرح بالذكاء الاصطناعي غير متاح الآن. المستويات أعلاه محسوبة من الشموع.")
             match = next((row for row in results if row["symbol"] == detail_symbol), None)
-            if match:
+            if match and data_quality.usable:
                 with st.expander("إشارة الماسح وخطة الصفقة"):
                     levels = st.columns(4)
                     levels[0].metric("إشارة الماسح", match["signal"])
@@ -852,6 +897,9 @@ with chart_tab:
                       else scenario["reason"] if scenario else None)
             decision_ui.show_analysis_export(display_frame, detail_symbol, chart_interval, currency,
                                              source, chart_levels, reason)
+            if show_calendar and chart_tab.open:
+                research_ui.show_context(detail_symbol, events, analysis_frame, currency, chart_interval, now,
+                                         setup_for_chart)
             with st.expander("آخر 15 شمعة والمؤشرات"):
                 st.dataframe(display_frame.tail(15), width="stretch")
 
@@ -1048,6 +1096,7 @@ with backtest_tab:
         decision_ui.show_stress(stress_markets, bt_strategy, bt_threshold, bt_period, bt_interval, horizon,
                                 fee_pct, slippage_pct, holdout)
         decision_ui.show_rule_performance(fee_pct, slippage_pct, horizon)
+        research_ui.show_lab(fee_pct, slippage_pct, horizon, load=get_history_batch)
 
 with news_tab:
     st.subheader("الأخبار والبيانات الأساسية")
@@ -1082,6 +1131,7 @@ with alerts_tab:
     show_event_log((alerts_tab.open and follow_tab.open), owner)
     if alerts_tab.open and follow_tab.open:
         show_telegram_settings(owner)
+        signal_ledger.show(owner)
     show_position_alerts(owner, edit=False, active=(alerts_tab.open and follow_tab.open))
     st.subheader("التنبيهات")
     alerts = get_alerts()

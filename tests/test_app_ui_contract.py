@@ -17,6 +17,7 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
     from streamlit.testing.v1 import AppTest
 
     from services import market_data, portfolio, universe
+    from services.chart_status import market_calendar
 
     monkeypatch.setattr(portfolio, "DB_PATH", tmp_path / "test.db")
     us_directory = {f"A{i:03}": f"Company {i}" for i in range(260)}
@@ -27,9 +28,20 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
     close = pd.Series(range(100, 190), index=index, dtype=float)
     bars = pd.DataFrame({"Open": close, "Close": close, "High": close + 1,
                          "Low": close - 1, "Volume": 1_000})
+    def history(symbol, *_):
+        calendar = market_calendar("XSAU" if symbol.endswith(".SR") else "XNYS")
+        now = pd.Timestamp.now(tz="UTC")
+        bound = pd.Timestamp(now.date())
+        session = calendar.date_to_session(bound, direction="previous")
+        if calendar.session_close(session) > now:
+            session = calendar.previous_session(session)
+        frame = bars.copy()
+        frame.index = calendar.sessions_window(session, -len(frame))
+        return frame
+
     monkeypatch.setattr(market_data, "get_history_batch",
-                        lambda symbols, *_: ({s: bars for s in symbols}, []))
-    monkeypatch.setattr(market_data, "get_history", lambda *_: bars)
+                        lambda symbols, *_: ({s: history(s) for s in symbols}, []))
+    monkeypatch.setattr(market_data, "get_history", history)
     monkeypatch.setattr(market_data, "get_fundamentals_news", lambda *_: ({}, []))
 
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
@@ -77,6 +89,11 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
     assert not app.exception
     assert app.radio(key="market").value == "السعودي"
     assert app.selectbox(key="detail_sym").value == "2222.SR"
+    monkeypatch.setattr(market_data, "get_history_batch", lambda symbols, *_: ({s: bars for s in symbols}, []))
+    button("🔎 بدء فحص الفرص").click().run()
+    assert not app.exception
+    assert not app.session_state["scan_output"][1]
+    assert "تقادم" in app.session_state["scan_output"][-1]["2222.SR"]
 
 
 def test_opportunity_card_confirmation_and_options(monkeypatch):

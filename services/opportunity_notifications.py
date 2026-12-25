@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 import pandas as pd
 import requests
 
-from services import breakouts
+from services import breakouts, signal_ledger, signal_quality
 from services.market_data import get_history
 from services.monitoring import storage, load_prices
 from services.opportunity_flow import explain_state
@@ -47,7 +47,7 @@ def save_preference(owner, previous, enabled):
     return True
 
 
-def update_tracking(owner, previous, current):
+def update_tracking(owner, previous, current, *, evidence=()):
     """Persist the change and queue only new, opted-in events in the same transaction."""
     events = current["events"][len(previous["events"]):]
     with storage() as (db, mark):
@@ -56,6 +56,7 @@ def update_tracking(owner, previous, current):
                             (json.dumps(current), owner, current["id"], json.dumps(previous)))
         if cursor.rowcount != 1:
             return False
+        signal_ledger.store_rows(db, mark, owner, evidence)
         opted_in = db.execute(f"SELECT payload FROM workspace_records WHERE owner={mark} "
                              "AND kind='telegram' AND id='preferences'", (owner,)).fetchone()
         if recipient(owner) and opted_in and json.loads(opted_in[0])["enabled"]:
@@ -84,9 +85,13 @@ def refresh_saved(owner, now):
         if key not in prices:
             raw = load_prices(item) if item.get("feed") else get_history(*key[:3])
             prices[key] = breakouts.completed_bars(raw, item["symbol"], item["interval"], now)
-        updated, _ = breakouts.follow(item, prices[key], events)
+        frame = prices[key]
+        if not signal_quality.assess(item["symbol"], item["interval"], frame, now, feed=item.get("feed")).usable:
+            continue
+        updated, _ = breakouts.follow(item, frame, events)
         if updated != events:
-            update_tracking(owner, previous, {**previous, "events": updated})
+            evidence = signal_ledger.observations(item, updated, frame, now)
+            update_tracking(owner, previous, {**previous, "events": updated}, evidence=evidence)
 
 
 def deliver_pending(owner, chat, token, *, post=requests.post):
