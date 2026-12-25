@@ -49,7 +49,7 @@ WORKSPACE_STYLE = """
 .st-key-nama_home_hero h1 { text-align: right; font-size: clamp(1.6rem, 4vw, 2.6rem); line-height: 1.35; }
 .st-key-nama_home_links { direction: rtl; }
 .st-key-nama_home_links h3 { text-align: right; }
-.st-key-nama_navigation [role="tablist"]:not(.st-key-nama_follow_navigation *):not(.st-key-nama_more_navigation *) {
+.st-key-nama_navigation [role="tablist"] {
     direction: rtl;
     justify-content: space-between;
     background: #10212b;
@@ -57,7 +57,7 @@ WORKSPACE_STYLE = """
     border-radius: .8rem;
     padding: .25rem .4rem;
 }
-.st-key-nama_navigation [role="tablist"]:not(.st-key-nama_follow_navigation *):not(.st-key-nama_more_navigation *) [role="tab"] {
+.st-key-nama_navigation [role="tablist"] [role="tab"] {
     flex: 1;
     justify-content: center;
     min-height: 44px;
@@ -76,7 +76,7 @@ WORKSPACE_STYLE = """
 @media (max-width: 640px) {
     .block-container { padding: 2.8rem .8rem calc(5.4rem + env(safe-area-inset-bottom)); }
     .st-key-nama_stock_picker { padding: .55rem .65rem; }
-    .st-key-nama_navigation [role="tablist"]:not(.st-key-nama_follow_navigation *):not(.st-key-nama_more_navigation *) {
+    .st-key-nama_navigation [role="tablist"] {
         position: fixed !important;
         z-index: 30;
         inset: auto .65rem max(.6rem, env(safe-area-inset-bottom)) .65rem;
@@ -84,9 +84,15 @@ WORKSPACE_STYLE = """
         padding: .25rem;
         box-shadow: 0 -8px 26px #081019aa;
     }
-    .st-key-nama_navigation [role="tablist"]:not(.st-key-nama_follow_navigation *):not(.st-key-nama_more_navigation *) [role="tab"] {
+    .st-key-nama_navigation [role="tablist"] [role="tab"] {
         min-width: 0;
         padding-inline: .28rem;
+    }
+    .st-key-nama_navigation :is(.st-key-nama_follow_navigation, .st-key-nama_more_navigation) [role="tablist"] {
+        position: relative !important;
+        inset: auto;
+        z-index: auto;
+        box-shadow: none;
     }
     [data-testid="stTabs"] [role="tablist"] { gap: .45rem; }
     [data-testid="stTabs"] [role="tab"] { font-size: .84rem; }

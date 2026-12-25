@@ -43,7 +43,7 @@ CHART_PROMPT = (
 st.set_page_config(page_title="NAMA AI Trader", page_icon="📈", layout="wide",
                    initial_sidebar_state="collapsed")
 initialize()
-st.markdown(WORKSPACE_STYLE, unsafe_allow_html=True)
+st.html(WORKSPACE_STYLE)
 owner = account_owner()
 
 decision_frame = st.session_state.pop("open_decision_frame", None)
