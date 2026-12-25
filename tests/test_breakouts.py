@@ -107,7 +107,7 @@ def test_app_opens_breakout_chart_and_compares_markets(monkeypatch, tmp_path):
     assert len(app.session_state["breakout_tracking"]) == 1
     click("فتح الفرصة في الشارت الرئيسي")
     assert app.session_state["chart_breakout"]["symbol"] == "AAPL"
-    assert app.session_state["workspace_tab"] == "الشارت والتحليل"
+    assert app.session_state["workspace_tab"] == "الشارت"
     assert any("مستويات فرصة اختراق المقاومة" in widget.value for widget in app.info)
     click("إغلاق عرض الفرصة")
     strategy = next(widget for widget in app.selectbox if widget.label == "استراتيجية الاختبار")

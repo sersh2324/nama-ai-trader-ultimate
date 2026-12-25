@@ -38,8 +38,13 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
         return next(widget for widget in app.button if widget.label == label)
 
     assert not app.exception
-    assert len(app.tabs) == 9
-    assert [tab.label for tab in app.tabs[:4]] == ["الشارت والتحليل", "اكتشاف الفرص", "المراقبة", "المحفظة"]
+    assert [tab.label for tab in app.tabs[:4]] == ["الرئيسية", "الشارت", "الفرص", "متابعتي"]
+    assert {tab.label for tab in app.tabs} == {
+        "الرئيسية", "الشارت", "الفرص", "متابعتي", "المزيد", "المراقبة", "التنبيهات",
+        "المحفظة", "لوحة السوق", "الاختبار التاريخي", "خطة الصفقة", "الأخبار والأساسيات",
+    }
+    button("افتح شارت السهم").click().run()
+    assert app.session_state["workspace_tab"] == "الشارت"
     directory = app.selectbox(key="detail_sym")
     assert directory.value == "AAPL"
     assert any("ZZZ" in option for option in directory.options)

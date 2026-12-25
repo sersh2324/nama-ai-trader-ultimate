@@ -149,7 +149,7 @@ def test_chart_first_ai_indicators_and_source_switch(monkeypatch, tmp_path):
     def button(label):
         return next(widget for widget in app.button if widget.label == label)
 
-    assert app.tabs[0].label == "الشارت والتحليل"
+    assert app.tabs[1].label == "الشارت"
     assert any("Alpaca" in caption.value for caption in app.caption)
     assert chart()["layout"]["paper_bgcolor"] == "#10212A"
     assert len(chart()["data"][0]["x"]) == 70
