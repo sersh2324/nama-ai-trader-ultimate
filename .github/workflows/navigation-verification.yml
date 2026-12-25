@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'ed5a6ae5a0c73be9cc1fe1356c5511a4886a8d9c'
+          ref: '798c6d7a0606252003edd3f57463f650cf701350'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -50,6 +50,7 @@ jobs:
                   page.goto("http://localhost:8501")
                   home = page.get_by_role("tab", name="الرئيسية", exact=True)
                   expect(home).to_have_attribute("aria-selected", "true", timeout=20000)
+                  page.wait_for_function("!![...document.querySelectorAll('style')].find(el => el.textContent.includes('st-key-nama_navigation'))", timeout=10000)
                   nav = home.evaluate("(el) => getComputedStyle(el.closest('[role=tablist]')).position")
                   if width == 390:
                       assert nav == "fixed", home.evaluate("(el) => [window.innerWidth, el.closest('[role=tablist]').outerHTML.slice(0,400), !!el.closest('.st-key-nama_navigation')]")
