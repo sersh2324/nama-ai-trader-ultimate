@@ -165,15 +165,16 @@ if previous_tab in legacy_tabs:
     if next_tab in ("متابعتي", "المزيد"):
         st.session_state["follow_tab" if next_tab == "متابعتي" else "more_tab"] = previous_tab
 
-home_tab, chart_tab, scanner_tab, follow_tab, more_tab = st.tabs(
-    ["الرئيسية", "الشارت", "الفرص", "متابعتي", "المزيد"],
-    key="workspace_tab", on_change="rerun",
-)
-with follow_tab:
+with st.container(key="nama_navigation"):
+    home_tab, chart_tab, scanner_tab, follow_tab, more_tab = st.tabs(
+        ["الرئيسية", "الشارت", "الفرص", "متابعتي", "المزيد"],
+        key="workspace_tab", on_change="rerun",
+    )
+with follow_tab, st.container(key="nama_follow_navigation"):
     watch_tab, alerts_tab, portfolio_tab = st.tabs(
         ["المراقبة", "التنبيهات", "المحفظة"], key="follow_tab", on_change="rerun",
     )
-with more_tab:
+with more_tab, st.container(key="nama_more_navigation"):
     market_tab, backtest_tab, plan_tab, news_tab = st.tabs(
         ["لوحة السوق", "الاختبار التاريخي", "خطة الصفقة", "الأخبار والأساسيات"],
         key="more_tab", on_change="rerun",

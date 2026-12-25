@@ -49,7 +49,7 @@ WORKSPACE_STYLE = """
 .st-key-nama_home_hero h1 { text-align: right; font-size: clamp(1.6rem, 4vw, 2.6rem); line-height: 1.35; }
 .st-key-nama_home_links { direction: rtl; }
 .st-key-nama_home_links h3 { text-align: right; }
-.st-key-workspace_tab [role="tablist"]:not(.st-key-follow_tab *):not(.st-key-more_tab *) {
+.st-key-nama_navigation [role="tablist"]:not(.st-key-nama_follow_navigation *):not(.st-key-nama_more_navigation *) {
     direction: rtl;
     justify-content: space-between;
     background: #10212b;
@@ -57,18 +57,18 @@ WORKSPACE_STYLE = """
     border-radius: .8rem;
     padding: .25rem .4rem;
 }
-.st-key-workspace_tab [role="tablist"]:not(.st-key-follow_tab *):not(.st-key-more_tab *) [role="tab"] {
+.st-key-nama_navigation [role="tablist"]:not(.st-key-nama_follow_navigation *):not(.st-key-nama_more_navigation *) [role="tab"] {
     flex: 1;
     justify-content: center;
     min-height: 44px;
     border-radius: .55rem;
 }
-.st-key-workspace_tab [role="tab"][aria-selected="true"] {
+.st-key-nama_navigation [role="tab"][aria-selected="true"] {
     color: #81edc5;
     background: #193d37;
     font-weight: 700;
 }
-.st-key-workspace_tab [role="tab"]:focus-visible,
+.st-key-nama_navigation [role="tab"]:focus-visible,
 .st-key-nama_home_hero button:focus-visible {
     outline: 2px solid #81edc5;
     outline-offset: -3px;
@@ -76,15 +76,15 @@ WORKSPACE_STYLE = """
 @media (max-width: 640px) {
     .block-container { padding: 2.8rem .8rem calc(5.4rem + env(safe-area-inset-bottom)); }
     .st-key-nama_stock_picker { padding: .55rem .65rem; }
-    .st-key-workspace_tab [role="tablist"]:not(.st-key-follow_tab *):not(.st-key-more_tab *) {
-        position: fixed;
+    .st-key-nama_navigation [role="tablist"]:not(.st-key-nama_follow_navigation *):not(.st-key-nama_more_navigation *) {
+        position: fixed !important;
         z-index: 30;
         inset: auto .65rem max(.6rem, env(safe-area-inset-bottom)) .65rem;
         gap: .12rem;
         padding: .25rem;
         box-shadow: 0 -8px 26px #081019aa;
     }
-    .st-key-workspace_tab [role="tablist"]:not(.st-key-follow_tab *):not(.st-key-more_tab *) [role="tab"] {
+    .st-key-nama_navigation [role="tablist"]:not(.st-key-nama_follow_navigation *):not(.st-key-nama_more_navigation *) [role="tab"] {
         min-width: 0;
         padding-inline: .28rem;
     }
