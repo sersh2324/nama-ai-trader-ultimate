@@ -109,6 +109,21 @@ def matches(rule, frame, daily):
     return not rule.trend or trend_ok(daily)
 
 
+def entry_opportunities(frame, strategy, start, *, require_volume=False):
+    close, volume = frame["Close"], frame["Volume"]
+    average = volume.rolling(20).mean().shift()
+    count = 0
+    for i in range(start, len(frame)):
+        if require_volume and not (average.iloc[i] > 0 and volume.iloc[i] > average.iloc[i]):
+            continue
+        if strategy == breakouts.RETEST:
+            eligible = breakouts.retest_levels(frame.iloc[i - 25:i + 1]) is not None
+        else:
+            eligible = breakouts.is_breakout(close.iloc[i], breakouts.setup_levels(frame.iloc[i - 20:i]))
+        count += int(eligible)
+    return count
+
+
 def lab_rows(histories, symbols, strategy, fee, slippage, horizon, holdout, now):
     report, trades = [], []
     for symbol in symbols:
@@ -122,12 +137,7 @@ def lab_rows(histories, symbols, strategy, fee, slippage, horizon, holdout, now)
         fills, stats = run_backtest(frame, strategy, 70, horizon, fee, slippage, evaluate_from=cutoff)
         _, stress = run_backtest(frame, strategy, 70, horizon, fee + .15, slippage + .25,
                                  evaluate_from=cutoff, entry_delay=1)
-        close = frame["Close"]
-        opportunities = sum(
-            breakouts.retest_levels(frame.iloc[i - 25:i + 1]) is not None if strategy == breakouts.RETEST
-            else breakouts.is_breakout(close.iloc[i], breakouts.setup_levels(frame.iloc[i - 20:i]))
-            for i in range(split, len(frame))
-        )
+        opportunities = entry_opportunities(frame, strategy, split)
         report.append({**row, "من": str(cutoff.date()), "إلى": str(frame.index[-1].date()),
                        "شموع طابقت قاعدة الدخول": opportunities, "صفقات المحاكاة": stats["trades"],
                        "عائد بعد التكاليف %": stats["net_return_pct"], "أقصى تراجع %": stats["max_drawdown_pct"],

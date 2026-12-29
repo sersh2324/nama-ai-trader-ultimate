@@ -15,7 +15,7 @@ from services import breakouts
 from services.breakout_ui import (follow_action, show_card, show_chart_signal, show_event_log,
                                   show_telegram_settings, tracked_opportunities)
 from services import opportunity_flow as flow
-from services import research_ui, signal_ledger, signal_quality
+from services import research_ui, signal_ledger, signal_quality, signal_review_ui
 from services.position_alerts_ui import show_position_alerts
 from services.lightweight_chart import show_lightweight_chart
 from services.live_prices import FEEDS, StockStream, merge_minutes
@@ -37,7 +37,7 @@ from services import decision_tools, decision_ui, workspace_tools, workspace_too
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.16.0"
+VERSION = "1.17.0"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -269,6 +269,39 @@ with scanner_tab:
     filters = decision_ui.scanner_filter(owner, market, scan_settings)
     text_filter = research_ui.review_filter(market, interval)
     scan_key = (market, style, interval, period, strategy_choice, threshold, tuple(scan_symbols), text_filter)
+
+    def diagnose_symbol(symbol):
+        now = pd.Timestamp.now(tz="UTC")
+        frame = breakouts.completed_bars(get_history(symbol, period, interval), symbol, interval, now)
+        quality = signal_quality.assess(symbol, interval, frame, now)
+        if not quality.usable:
+            return [quality.status]
+        candidate = analyze_symbol(symbol, frame, style, strategy_choice)
+        if not candidate:
+            return ["لا تتوفر شموع كافية لتقييم قواعد الماسح لهذا الرمز والفاصل."]
+        if text_filter:
+            daily = frame if interval == "1d" else (
+                get_history(symbol, "6mo", "1d") if text_filter.trend else pd.DataFrame())
+            problem = research_ui.filter_exclusions(text_filter, frame, daily, symbol, now)
+            if problem:
+                return problem
+        reasons = decision_ui.filter_exclusions(frame, candidate["score"], filters)
+        if reasons:
+            return reasons
+        matches = [name for name, setup in (
+            (breakouts.LABEL, breakouts.make_setup(frame, symbol, period, interval)),
+            (breakouts.RETEST_LABEL, breakouts.make_retest(frame, symbol, period, interval)),
+        ) if setup]
+        if matches:
+            return ["طابق " + " و".join(matches) + " على آخر شمعة مكتملة."]
+        if candidate["score"] < threshold:
+            return [f"الدرجة {candidate['score']} أقل من حد المرشحات ({threshold})، ولم تظهر فرصة اختراق أو إعادة اختبار."]
+        return [f"طابق شروط المرشح التحليلي بدرجة {candidate['score']}، ولم تظهر فرصة اختراق أو إعادة اختبار."]
+
+    if scanner_tab.open:
+        signal_review_ui.show_scan_explanation(list(dict.fromkeys([*picker_options, *scan_symbols])),
+                                               scan_symbols, company_label, (scan_key, filters), diagnose_symbol)
+
     if st.button('🔎 بدء فحص الفرص', type='primary', disabled=not scan_symbols):
         rows, errors, snapshots, usable, evidence, health = [], [], {}, {}, [], {}
         st.session_state.scan_started_at = scan_started = pd.Timestamp.now(tz="UTC")
@@ -1097,6 +1130,7 @@ with backtest_tab:
                                 fee_pct, slippage_pct, holdout)
         decision_ui.show_rule_performance(fee_pct, slippage_pct, horizon)
         research_ui.show_lab(fee_pct, slippage_pct, horizon, load=get_history_batch)
+        signal_review_ui.show_comparison(fee_pct, slippage_pct, horizon)
 
 with news_tab:
     st.subheader("الأخبار والبيانات الأساسية")
@@ -1132,6 +1166,7 @@ with alerts_tab:
     if alerts_tab.open and follow_tab.open:
         show_telegram_settings(owner)
         signal_ledger.show(owner)
+        signal_review_ui.show_performance(owner, fee_pct, slippage_pct)
     show_position_alerts(owner, edit=False, active=(alerts_tab.open and follow_tab.open))
     st.subheader("التنبيهات")
     alerts = get_alerts()
@@ -1157,6 +1192,9 @@ with watch_tab:
         st.dataframe([{"الرمز": symbol, "السوق": market_name, "تاريخ الإضافة": added_at}
                       for symbol, market_name, added_at in watch], hide_index=True, width="stretch")
     show_saved_scenarios(owner, active=(watch_tab.open and follow_tab.open))
+    if watch_tab.open and follow_tab.open:
+        signal_review_ui.show_session(owner, list(dict.fromkeys(row[0] for row in watch)), company_label)
+        signal_review_ui.show_risk(tracked_opportunities(owner))
 
 st.divider()
 st.caption(f"NAMA AI Trader · {VERSION} — نظام تحليلي تعليمي. بيانات مجانية قد تكون متأخرة أو غير مكتملة. ليست توصية مالية أو ضماناً للربح. التداول الحقيقي الآلي غير مفعل.")

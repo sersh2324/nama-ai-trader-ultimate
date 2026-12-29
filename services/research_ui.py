@@ -41,12 +41,24 @@ def review_filter(market, interval, *, scope="scanner"):
         return parsed if agreed and not blocked else None
 
 
-def shows_match(rule, frame, daily, symbol, now):
+def filter_exclusions(rule, frame, daily, symbol, now):
+    if rule.trend and not signal_quality.assess(
+            symbol, "1d", breakouts.completed_bars(daily, symbol, "1d", now), now).usable:
+        return ["لا تتوفر شموع يومية مكتملة وحديثة للتحقق من الاتجاه."]
     if rule.trend:
         daily = breakouts.completed_bars(daily, symbol, "1d", now)
-        if not signal_quality.assess(symbol, "1d", daily, now).usable:
-            return False
-    return research.matches(rule, frame, daily)
+    return [label for name, enabled, label in (
+        ("near", rule.near, "لم يطابق شرط القرب من المقاومة."),
+        ("breakout", rule.breakout, "لم تغلق الشمعة فوق مقاومة الشموع العشرين السابقة."),
+        ("volume", rule.volume, "لم يتجاوز الحجم متوسط الشموع العشرين السابقة، أو تعذرت بيانات الحجم."),
+        ("trend", rule.trend, "لم يطابق ترتيب الإغلاق والمتوسطات شرط الاتجاه اليومي الصاعد."),
+    ) if enabled and not research.matches(
+        research.Filter(None, name == "near", name == "breakout", name == "volume", name == "trend", None),
+        frame, daily)]
+
+
+def shows_match(rule, frame, daily, symbol, now):
+    return not filter_exclusions(rule, frame, daily, symbol, now)
 
 
 def show_lab(fee, slippage, horizon, *, load):
