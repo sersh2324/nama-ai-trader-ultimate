@@ -5,7 +5,7 @@ from services.indicators import add_indicators
 from strategies.rules import evaluate_strategy
 
 def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
-                 fee_pct=0.15, slippage_pct=0.10, stop_atr=1.5, target_atr=2.5, *, evaluate_from=None, entry_delay=0):
+                 fee_pct=0.15, slippage_pct=0.10, stop_atr=1.5, target_atr=2.5, *, evaluate_from=None, entry_delay=0, require_volume=False):
     empty = {"trades": 0, "win_rate_pct": 0.0, "net_return_pct": 0.0,
              "max_drawdown_pct": 0.0, "profit_factor": 0.0, "expectancy_pct": 0.0}
     if raw is None or len(raw) < 61:
@@ -17,6 +17,7 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
     if entry_delay not in (0, 1):
         raise ValueError("entry_delay must be zero or one")
     costs = (fee_pct + slippage_pct) / 100.0
+    prior_volume = d["Volume"].rolling(20).mean().shift() if require_volume else None
     while i + 1 + entry_delay < len(d):
         if breakout:
             if strategy == breakouts.RETEST:
@@ -29,6 +30,9 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
         else:
             score = evaluate_strategy(d.iloc[:i+1], strategy)["score"]
             eligible = score >= threshold
+        if eligible and require_volume:
+            average = prior_volume.iloc[i]
+            eligible = average > 0 and d["Volume"].iloc[i] > average
         if not eligible:
             i += 1
             continue

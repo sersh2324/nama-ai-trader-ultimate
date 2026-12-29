@@ -429,19 +429,26 @@ def scanner_filter(owner, market, scan_settings):
         return score, volume, distance
 
 
-def filter_matches(frame, score, filters):
+def filter_exclusions(frame, score, filters):
+    reasons = []
     min_score, min_volume, max_distance = filters
     if score < min_score:
-        return False
+        reasons.append(f"درجة {score} أقل من الحد {min_score}.")
     if min_volume:
         ratio = tools.volume_ratio(frame)
-        if ratio is None or ratio < min_volume:
-            return False
+        if ratio is None:
+            reasons.append("لا تتوفر بيانات حجم كافية لهذا الشرط.")
+        elif ratio < min_volume:
+            reasons.append(f"الحجم النسبي {ratio:.2f} أقل من {min_volume:.2f}.")
     if max_distance:
         levels = breakouts.setup_levels(frame.iloc[:-1])
         if not levels or abs(frame["Close"].iloc[-1] / levels["trigger"] - 1) * 100 > max_distance:
-            return False
-    return True
+            reasons.append(f"السهم خارج نطاق {max_distance:g}% من المقاومة، أو تعذّر حسابها.")
+    return reasons
+
+
+def filter_matches(frame, score, filters):
+    return not filter_exclusions(frame, score, filters)
 
 
 def session_day(now):
