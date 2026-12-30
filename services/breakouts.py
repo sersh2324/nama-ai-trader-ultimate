@@ -5,7 +5,7 @@ from math import isfinite
 import pandas as pd
 
 from services.chart_analysis import last_chart_bar_closed
-from services.chart_status import market_calendar
+from services.chart_status import equity_session_close, market_calendar
 
 LABEL = "اختراق مقاومة 20 شمعة"
 KEY = "closed_breakout"
@@ -18,6 +18,7 @@ TARGET = "بلغ الهدف"
 EXPIRED = "انتهت المتابعة"
 TERMINAL = {CANCEL, EXIT, STOP, TARGET, EXPIRED}
 HORIZON = 20
+CALENDAR_INTERVALS = ("1d", "1wk", "1mo")
 COLORS = (
     ("trigger", "المقاومة / تأكيد الدخول", "#F4D28B"),
     ("entry_ceiling", "الحد الأعلى للدخول", "#D4AE6A"),
@@ -53,18 +54,23 @@ def completed_bars(frame, symbol, interval, now):
     if frame.empty:
         return frame
     last = starts[before][-1].tz_convert(zone)
-    if interval in ("1d", "1h", "60m", "30m", "15m", "5m", "1m"):
+    if interval in (*CALENDAR_INTERVALS, "1h", "60m", "30m", "15m", "5m", "1m"):
         calendar = market_calendar("XSAU" if saudi else "XNYS")
+        session = pd.Timestamp(last.date())
         try:
-            session_end = calendar.session_close(pd.Timestamp(last.date()))
+            if interval == "1wk":
+                week_end = pd.Period(session, freq="W-SAT" if saudi else "W-SUN").end_time.normalize()
+                session = calendar.date_to_session(week_end, direction="previous")
+            elif interval == "1mo":
+                month_end = session + pd.offsets.MonthEnd(0)
+                session = calendar.date_to_session(month_end, direction="previous")
+            if interval in CALENDAR_INTERVALS:
+                return frame if current >= equity_session_close(calendar, session) else frame.iloc[:-1]
+            session_end = calendar.session_close(session)
         except ValueError:
             return frame.iloc[:-1]
-        if interval == "1d":
-            closed = current >= session_end
-        else:
-            minutes = 60 if interval == "1h" else int(interval[:-1])
-            closed = current >= min(last + pd.Timedelta(minutes=minutes), session_end)
-            closed = closed and last < session_end
+        minutes = 60 if interval == "1h" else int(interval[:-1])
+        closed = last < session_end and current >= min(last + pd.Timedelta(minutes=minutes), session_end)
     else:
         closed = last_chart_bar_closed(last, interval, now)
     return frame if closed else frame.iloc[:-1]

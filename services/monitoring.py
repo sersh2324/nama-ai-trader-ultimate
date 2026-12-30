@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from services import portfolio
+from services import breakouts, portfolio
 from services.alpaca_data import get_alpaca_history
 from services.chart_analysis import last_chart_bar_closed, track_scenario
 from services.market_data import get_history
@@ -144,11 +144,16 @@ def evaluate_saved(item, previous, frame, now=None):
     anchor = pd.Timestamp(item["scenario"]["as_of"])
     if anchor not in frame.index:
         return previous, "الشمعة المرجعية غير موجودة في السجل الحالي؛ احتُفظ بآخر حالة موثقة."
-    market_zone = "Asia/Riyadh" if item["symbol"].endswith(".SR") else "America/New_York"
-    last = pd.Timestamp(frame.index[-1])
-    if last.tz is None:
-        last = last.tz_localize(market_zone)
-    closed = last_chart_bar_closed(last, item["interval"], now or datetime.now(timezone.utc))
+    now = now or datetime.now(timezone.utc)
+    if item["interval"] in breakouts.CALENDAR_INTERVALS:
+        frame = breakouts.completed_bars(frame, item["symbol"], item["interval"], now)
+        closed = True
+    else:
+        market_zone = "Asia/Riyadh" if item["symbol"].endswith(".SR") else "America/New_York"
+        last = pd.Timestamp(frame.index[-1])
+        if last.tz is None:
+            last = last.tz_localize(market_zone)
+        closed = last_chart_bar_closed(last, item["interval"], now)
     tracking = track_scenario(item["scenario"], item["direction"], frame, item["horizon"], last_bar_closed=closed)
     events = tracking["events"]
     if events[:len(previous["events"])] != previous["events"]:

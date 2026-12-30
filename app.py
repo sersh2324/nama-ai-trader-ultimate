@@ -542,12 +542,14 @@ with chart_tab:
             poll_due = poll_interval and monotonic() - fetched_at >= (29 if can_refresh_live else 119)
             if refresh or not detail or detail[0] != detail_key or poll_due:
                 with st.spinner("جارٍ جلب أسعار السهم..."):
+                    alpaca_status = None
                     if breakout and breakout.get("feed"):
                         feed = breakout["feed"]
                         raw = monitoring.load_prices(breakout)
                     else:
                         raw, feed = ((pd.DataFrame(), None) if breakout else
                                      get_alpaca_history(detail_symbol, chart_period, chart_interval))
+                        alpaca_status = raw.attrs.get("alpaca_status")
                         if raw.empty:
                             raw = get_history(detail_symbol, chart_period, chart_interval)
                     stale = raw.empty and detail and detail[0] == detail_key and not detail[1].empty
@@ -557,10 +559,14 @@ with chart_tab:
                         st.session_state.chart_received_at = datetime.now(timezone.utc)
                     st.session_state.chart_stale = bool(stale)
                     st.session_state.chart_fetched_at = monotonic()
+                    st.session_state.chart_alpaca_status = alpaca_status
 
             _, frame, feed = detail
+            alpaca_status = st.session_state.get("chart_alpaca_status")
             if frame.empty:
                 st.info("لم تتوفر أسعار لهذا الرمز والفاصل. جرّب فاصلًا آخر أو حدّث البيانات.")
+                if alpaca_status:
+                    st.caption(alpaca_status)
                 st.button("تحديث الأسعار", on_click=st.session_state.__setitem__,
                           args=("chart_refresh_requested", True))
                 return
@@ -600,7 +606,9 @@ with chart_tab:
                 elif not stream_supported:
                     live_caption = "البث اللحظي غير متاح لهذا السهم. يظهر آخر سجل متاح من مصدر السعر."
                 elif stream_enabled:
-                    live_caption = "تعذّر تحميل سجل Alpaca المطابق للبث. الرسم يعرض آخر بيانات متاحة."
+                    connection, _, _ = stock_stream(expected_feed).read(detail_symbol)
+                    live_caption = (f"اتصال بث الدقيقة · {connection} · "
+                                    "تظهر تحديثات البث عند توفر سجل مطابق لتغذية Alpaca.")
             date_range = None
             if historical:
                 dates = frame.index.date
@@ -659,6 +667,8 @@ with chart_tab:
                     st.caption(data_quality.status)
                 st.caption(f"{source} · الفاصل {interval_names[chart_interval]} · بداية آخر شمعة معروضة {shown_at} · "
                            f"آخر جلب ناجح {received_label} بتوقيت الرياض")
+                if alpaca_status:
+                    st.caption(alpaca_status)
                 if chart_interval.endswith("m") and chart_interval != "1mo" and not historical and not focused:
                     age = max(0, int((now - shown_start).total_seconds() // 60))
                     st.caption(f"مضى {age} دقيقة منذ بداية الشمعة المعروضة.")
@@ -667,7 +677,8 @@ with chart_tab:
             if chart_mount is None:
                 chart_mount = st.container()
             analysis_key = (detail_key, feed, date_range)
-            last_closed = last_chart_bar_closed(bar_start, chart_interval, now)
+            last_closed = (len(completed) == len(analysis_frame) if chart_interval in breakouts.CALENDAR_INTERVALS
+                           else last_chart_bar_closed(bar_start, chart_interval, now))
             setup_for_chart = breakout
             signal_events = []
             if not breakout:
@@ -1058,7 +1069,7 @@ with backtest_tab:
             if bt_comparison:
                 comparison = []
                 for name, symbol in market_symbols:
-                    history = decision_ui.backtest_bars(symbol, bt_period, bt_interval, bt_strategy, load=get_history)
+                    history = decision_ui.backtest_bars(symbol, bt_period, bt_interval, load=get_history)
                     first = history.index[int(len(history) * 0.70)] if holdout and len(history) >= 86 else None
                     summary = {"السوق": name, "السهم": symbol, "الشموع المتاحة": len(history),
                                "نطاق البيانات": decision_ui.backtest_range(history)}
@@ -1074,7 +1085,7 @@ with backtest_tab:
                     comparison.append(summary)
                 st.session_state["bt_comparison"] = (bt_key, comparison)
             else:
-                raw = decision_ui.backtest_bars(bt_sym, bt_period, bt_interval, bt_strategy, load=get_history)
+                raw = decision_ui.backtest_bars(bt_sym, bt_period, bt_interval, load=get_history)
                 cutoff = raw.index[int(len(raw) * 0.70)] if holdout and len(raw) >= 86 else None
                 if len(raw) < 61 or (holdout and cutoff is None):
                     st.session_state.bt_output = (bt_key, None, None)

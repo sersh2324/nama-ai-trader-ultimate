@@ -45,3 +45,37 @@ def test_saudi_yahoo_directory_reads_all_pages(monkeypatch):
     assert companies["4321.SR"] == "Last company"
     assert "9400.SR" not in companies
     assert len(companies) >= 251
+
+
+def test_us_directory_keeps_builtin_symbols_with_partial_provider_data(monkeypatch):
+    from types import SimpleNamespace
+    from services import universe
+
+    def get(url, **kwargs):
+        row = "COST|Costco Wholesale" if url.endswith("/nasdaqlisted.txt") else ""
+        return SimpleNamespace(text=f"Symbol|Security Name\n{row}", raise_for_status=lambda: None)
+
+    monkeypatch.setattr(universe.requests, "get", get)
+    companies, warnings = discover("الأمريكي")
+    assert companies["COST"] == "Costco Wholesale"
+    assert "AAPL" in companies
+    assert len(warnings) == 1 and "otherlisted.txt" in warnings[0]
+
+
+def test_saudi_directory_joins_available_pages_and_fallback(monkeypatch):
+    from services import universe
+
+    def screen(_, *, offset, **kwargs):
+        if offset:
+            raise OSError("offline")
+        quotes = [{"symbol": f"{4000 + number}.SR", "longName": f"Company {number}",
+                   "quoteType": "EQUITY"} for number in range(250)]
+        return {"total": 251, "quotes": quotes}
+
+    monkeypatch.setattr(universe.yf, "screen", screen)
+    monkeypatch.setattr(universe, "_discover_sa_sahmk", lambda: ({"9500.SR": "شركة في نمو"}, []))
+    companies, warnings = discover("السعودي")
+    assert companies["4249.SR"] == "Company 249"
+    assert companies["9500.SR"] == "شركة في نمو"
+    assert "2222.SR" in companies
+    assert warnings and "غير مكتمل" in warnings[0]

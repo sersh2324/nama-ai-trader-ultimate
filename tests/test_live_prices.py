@@ -50,7 +50,7 @@ def test_chart_uses_live_minute_rows_when_provider_matches(monkeypatch, tmp_path
 
     from streamlit.testing.v1 import AppTest
 
-    from services import alpaca_data, live_prices, portfolio, universe
+    from services import alpaca_data, live_prices, market_data, portfolio, universe
 
     now = pd.Timestamp.now(tz="UTC").floor("min")
     index = pd.date_range(end=now - pd.Timedelta(minutes=1), periods=70, freq="min").tz_convert("America/New_York")
@@ -59,7 +59,9 @@ def test_chart_uses_live_minute_rows_when_provider_matches(monkeypatch, tmp_path
     monkeypatch.setattr(portfolio, "DB_PATH", tmp_path / "test.db")
     monkeypatch.setattr(universe, "discover_us", lambda: ({"AAPL": "Apple"}, []))
     monkeypatch.setattr(alpaca_data, "alpaca_available", lambda _: True)
-    monkeypatch.setattr(alpaca_data, "get_alpaca_history", lambda *_: (history, "iex"))
+    monkeypatch.setattr(market_data, "get_history", lambda *_: history)
+    alpaca = alpaca_data._unavailable("رفض Alpaca بيانات المصادقة.")
+    monkeypatch.setattr(alpaca_data, "get_alpaca_history", lambda *_: alpaca)
     monkeypatch.setenv("NAMA_ALPACA_FEED", "iex")
 
     live = [(now, 100.0, 104.0, 98.0, 102.0, None, False)]
@@ -69,9 +71,20 @@ def test_chart_uses_live_minute_rows_when_provider_matches(monkeypatch, tmp_path
     app.radio(key="chart_quick_interval").set_value("1m").run()
     assert not app.exception
     spec = json.loads(app.get("plotly_chart")[0].proto.spec)
+    assert len(spec["data"][0]["x"]) == 70
+    assert any("Yahoo Finance" in item.value for item in app.caption)
+    assert any("رفض Alpaca بيانات المصادقة" in item.value for item in app.caption)
+    assert any("اتصال بث الدقيقة · متصل" in item.value for item in app.caption)
+    assert any("100.00" in item.value for item in app.metric)
+
+    alpaca = history, "iex"
+    next(button for button in app.button if button.label == "تحديث الأسعار").click().run()
+    assert not app.exception
+    spec = json.loads(app.get("plotly_chart")[0].proto.spec)
     assert len(spec["data"][0]["x"]) == 71
     assert any("شمعة قيد التكوّن" in item.value for item in app.caption)
     assert any("102.00" in item.value for item in app.metric)
+    assert not any("رفض Alpaca بيانات المصادقة" in item.value for item in app.caption)
 
     app.radio(key="workspace_chart_engine").set_value("الخفيف (TradingView)").run()
     assert not app.exception

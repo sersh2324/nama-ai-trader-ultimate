@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from services import breakouts
-from services.chart_status import market_calendar
+from services.chart_status import equity_session_close, market_calendar
 
 TIMEFRAMES = {"1d": ("يومي", "6mo"), "1h": ("ساعة", "60d"), "5m": ("٥ دقائق", "5d")}
 CHECKS = ("إغلاق يؤكد الاختراق", "السعر ضمن منطقة الدخول", "الخسارة عند الوقف ضمن الحد")
@@ -71,7 +71,7 @@ def latest_session_close_move(frame, symbol, now):
     calendar = market_calendar(market)
     try:
         expected = calendar.minute_to_past_session(pd.Timestamp(now).floor("min"))
-        if calendar.session_close(expected) > pd.Timestamp(now):
+        if equity_session_close(calendar, expected) > pd.Timestamp(now):
             expected = calendar.previous_session(expected)
     except ValueError:
         return None

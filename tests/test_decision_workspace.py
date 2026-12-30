@@ -24,6 +24,22 @@ def test_closed_bar_selection_never_includes_prices_after_cutoff():
     assert completed["Close"].tolist() == [100]
 
 
+def test_backtest_inputs_freeze_only_closed_bars(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    history = price_bars([100, 101, 102])
+    history.index = pd.to_datetime(["2025-01-06", "2025-01-07", "2099-01-01"])
+    monkeypatch.setattr(decision_ui, "get_history", lambda *_: history)
+    app = AppTest.from_string("""
+import streamlit as st
+from services.decision_ui import backtest_bars
+
+st.write(backtest_bars("AAPL", "1y", "1d")["Close"].tolist())
+""").run()
+    assert not app.exception
+    assert app.json[0].value == "[100, 101]"
+
+
 @pytest.mark.parametrize("symbol", ["AAPL", "2222.SR"])
 def test_retest_requires_closed_recovery_and_invalidates_after_failure(symbol):
     frame = price_bars([100] * 65 + [102, 101.7, 101.6, 100])
@@ -68,7 +84,7 @@ def test_chart_checklist_and_profile():
 
 @pytest.mark.parametrize(("symbol", "days", "now"), [
     ("AAPL", ["2025-01-06", "2025-01-07"], "2025-01-07T21:15:00Z"),
-    ("2222.SR", ["2025-01-05", "2025-01-06"], "2025-01-06T12:15:00Z"),
+    ("2222.SR", ["2025-01-05", "2025-01-06"], "2025-01-06T12:20:00Z"),
 ])
 def test_market_breadth_rejects_old_quotes(symbol, days, now):
     frame = price_bars([100, 103])
@@ -208,7 +224,7 @@ from services.backtest import run_backtest
 symbols = [("الأمريكي", "AAPL"), ("السعودي", "2222.SR")]
 if st.button("Run comparison"):
     st.session_state["comparison"] = {
-        symbol: run_backtest(decision_ui.backtest_bars(symbol, "1y", "1d", breakouts.KEY),
+        symbol: run_backtest(decision_ui.backtest_bars(symbol, "1y", "1d"),
                              breakouts.KEY, 70, 15, 0.15, 0.10)[1]
         for _, symbol in symbols
     }

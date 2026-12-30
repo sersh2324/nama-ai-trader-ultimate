@@ -48,12 +48,24 @@ def test_other_outcomes(later, state):
 
 @pytest.mark.parametrize("symbol, day, before, after", [
     ("AAPL", "2026-11-27", "17:59", "18:00"),
-    ("2222.SR", "2026-12-06", "11:59", "12:00"),
+    ("2222.SR", "2026-12-06", "12:19", "12:20"),
 ])
 def test_excludes_day_bar_before_local_exchange_close(symbol, day, before, after):
     frame = bars([100], day)
     assert breakouts.completed_bars(frame, symbol, "1d", pd.Timestamp(f"{day}T{before}Z")).empty
     assert len(breakouts.completed_bars(frame, symbol, "1d", pd.Timestamp(f"{day}T{after}Z"))) == 1
+
+
+@pytest.mark.parametrize("symbol, start, end, time", [
+    ("AAPL", "2026-11-23", "2026-11-27", "18:00"),  # U.S. early close
+    ("AAPL", "2026-01-19", "2026-01-23", "21:00"),  # First day is a holiday
+    ("2222.SR", "2026-12-06", "2026-12-10", "12:20"),
+])
+def test_weekly_bar_ends_at_the_last_session_close(symbol, start, end, time):
+    frame = bars([100], start)
+    close = pd.Timestamp(f"{end}T{time}Z")
+    assert breakouts.completed_bars(frame, symbol, "1wk", close - pd.Timedelta(seconds=1)).empty
+    assert breakouts.completed_bars(frame, symbol, "1wk", close).equals(frame)
 
 
 def test_preserves_recorded_event_when_anchor_is_unavailable():

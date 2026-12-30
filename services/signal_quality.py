@@ -5,7 +5,7 @@ from functools import lru_cache
 
 import pandas as pd
 
-from services.chart_status import market_calendar
+from services.chart_status import equity_session_close, market_calendar
 
 INTRADAY = {"1m": 1, "2m": 2, "5m": 5, "15m": 15, "30m": 30, "60m": 60, "1h": 60}
 
@@ -64,7 +64,7 @@ def assess(symbol, interval, completed, now, *, feed=None, stale=False, live_tra
         drift = min(step / 2, pd.Timedelta(minutes=30)) if step >= pd.Timedelta(hours=1) else pd.Timedelta(0)
         overdue = last < expected - drift
     elif interval == "1d":
-        required = previous if now < closed + grace else session
+        required = previous if now < equity_session_close(market_calendar(market), session) + grace else session
         overdue = last.date() < required.date()
     elif interval in ("1wk", "1mo"):
         frequency = ("W-SAT" if market == "XSAU" else "W-SUN") if interval == "1wk" else "M"

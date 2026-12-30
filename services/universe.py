@@ -7,10 +7,12 @@ def discover_us():
     companies, warnings = {}, []
     for url in ('https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt', 'https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt'):
         try:
+            listed = {}
             res=requests.get(url,timeout=12,headers={'User-Agent':'Mozilla/5.0'})
             res.raise_for_status()
             directory = csv.DictReader(io.StringIO(res.text), delimiter='|')
-            if 'Security Name' not in (directory.fieldnames or []):
+            fields = set(directory.fieldnames or [])
+            if "Security Name" not in fields or not fields.intersection({"Symbol", "ACT Symbol"}):
                 raise ValueError('Unexpected directory format')
             for row in directory:
                 symbol=(row.get('Symbol') or row.get('ACT Symbol') or '').strip().upper()
@@ -19,25 +21,34 @@ def discover_us():
                 if row.get('ETF','N')=='Y' or row.get('Test Issue','N')=='Y': continue
                 if row.get('Financial Status','N') in ('D','E','Q','G','H'): continue
                 if any(word in name.lower() for word in (' warrant',' rights',' preferred',' depositary',' unit ')): continue
-                companies[symbol.replace('.','-')]=name
-        except Exception as exc:
-            warnings.append(f'US directory unavailable: {str(exc)[:100]}')
+                listed[symbol.replace('.','-')]=name
+            if not listed:
+                raise ValueError("No eligible symbols in directory")
+            companies.update(listed)
+        except Exception:
+            warnings.append(f"تعذّر تحميل جزء من الدليل الأمريكي ({url.rsplit('/', 1)[-1]}).")
     if not companies:
-        warnings.append('Using limited built-in US symbols; full market coverage unavailable.')
-    if warnings:
-        companies = {**US, **companies}
-    return companies,warnings
+        warnings.append("يعرض الدليل الأمريكي القائمة المدمجة المحدودة.")
+    return {**US, **companies}, warnings
 
 def _yahoo_sa_directory():
-    query = yf.EquityQuery("eq", ["exchange", "SAU"])
+    try:
+        query = yf.EquityQuery("eq", ["exchange", "SAU"])
+    except Exception:
+        return {}, False
     page_size = 250
     companies = {}
     for offset in range(0, 1_000, page_size):
-        page = yf.screen(query, offset=offset, size=page_size, sortField="ticker", sortAsc=True)
+        try:
+            page = yf.screen(query, offset=offset, size=page_size, sortField="ticker", sortAsc=True)
+        except Exception:
+            break
+        if not isinstance(page, dict):
+            break
         rows = page.get("quotes") or []
         total = page.get("total")
         if not isinstance(rows, list) or not rows or not isinstance(total, int):
-            raise ValueError("Unexpected Saudi directory response")
+            break
         for quote in rows:
             if not isinstance(quote, dict):
                 continue
@@ -47,21 +58,20 @@ def _yahoo_sa_directory():
                     and quote.get("quoteType") == "EQUITY" and isinstance(name, str) and name.strip()):
                 companies[symbol] = name.strip()
         if offset + len(rows) >= total:
-            return companies
+            return companies, bool(companies)
         if len(rows) < page_size:
             break
-    raise ValueError("Incomplete Saudi directory response")
+    return companies, False
 
 
 def discover_sa():
-    try:
-        companies = _yahoo_sa_directory()
-        if companies:
-            return {**SA, **companies}, []
-    except Exception:
-        pass
-    companies, warnings = _discover_sa_sahmk()
-    return companies, ["تعذّر تحميل دليل السعودية من Yahoo Finance."] + warnings
+    yahoo, complete = _yahoo_sa_directory()
+    if complete:
+        return {**SA, **yahoo}, []
+    sahmk, warnings = _discover_sa_sahmk()
+    if not yahoo and not sahmk:
+        warnings.append("يعرض الدليل السعودي القائمة المدمجة المحدودة.")
+    return {**SA, **sahmk, **yahoo}, ["دليل السعودية من Yahoo Finance غير مكتمل أو غير متاح."] + warnings
 
 
 def _discover_sa_sahmk():
@@ -92,10 +102,6 @@ def _discover_sa_sahmk():
                 warnings.append(f'{market}: لم يُرجع الدليل رموزًا جديدة صالحة.')
         except Exception as exc:
             warnings.append(f'{market} directory unavailable: {str(exc)[:100]}')
-    if not companies:
-        warnings.append('Using limited built-in Saudi symbols; full market coverage unavailable.')
-    if warnings:
-        companies = {**SA, **companies}
     return companies,warnings
 
 def discover(market):

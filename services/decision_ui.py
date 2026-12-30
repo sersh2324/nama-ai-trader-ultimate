@@ -252,15 +252,13 @@ def breakout_at(frame, symbol, period, interval):
     return breakouts.make_retest(frame, symbol, period, interval)
 
 
-def backtest_bars(symbol, period, interval, strategy, *, load=None):
+def backtest_bars(symbol, period, interval, *, load=None):
     """Freeze each input until a new historical test explicitly refreshes it."""
-    key = (symbol, period, interval, strategy in breakouts.STRATEGIES)
+    key = (symbol, period, interval)
     snapshots = st.session_state.setdefault("backtest_snapshots", {})
     if key not in snapshots:
         raw = (load or get_history)(symbol, period, interval)
-        if key[-1]:
-            raw = breakouts.completed_bars(raw, symbol, interval, pd.Timestamp.now(tz="UTC"))
-        snapshots[key] = raw.copy()
+        snapshots[key] = breakouts.completed_bars(raw, symbol, interval, pd.Timestamp.now(tz="UTC")).copy()
     return snapshots[key]
 
 
@@ -277,7 +275,7 @@ def show_stress(symbols, strategy, threshold, period, interval, horizon, fee, sl
             results = []
             with st.spinner("جارٍ حساب السيناريوهات…"):
                 for name, symbol in symbols:
-                    bars = backtest_bars(symbol, period, interval, strategy)
+                    bars = backtest_bars(symbol, period, interval)
                     if len(bars) < (86 if holdout else 61):
                         results.append({"السوق": name, "السهم": symbol, "السيناريو": "بيانات غير كافية"})
                         continue
@@ -315,7 +313,7 @@ def show_rule_performance(fee, slippage, horizon):
             report = []
             with st.spinner("جارٍ اختبار القاعدة على العينة…"):
                 for symbol in sample:
-                    bars = backtest_bars(symbol, period, "1d", rule)
+                    bars = backtest_bars(symbol, period, "1d")
                     row = {"السهم": symbol, "عدد الشموع المتاحة": len(bars)}
                     split = int(len(bars) * .70) if holdout else 59
                     if len(bars) < (86 if holdout else 61):
