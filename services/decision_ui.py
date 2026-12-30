@@ -513,12 +513,12 @@ def sector_name(symbol):
 
 
 def show_market_summary():
-    with st.expander("ملخص آخر جلسة لكل سوق"):
+    with st.expander("ملخص آخر جلسة وحركة القطاعات"):
         samples = st.session_state.get("market_scan_samples", {})
         if not samples:
             st.caption("شغّل الماسح لتحديد عينة من السوق.")
             return
-        key = tuple((market, group["at"]) for market, group in samples.items())
+        key = ("sector_activity", tuple((market, group["at"]) for market, group in samples.items()))
         if st.button("احسب الصعود والهبوط والقطاعات"):
             now = pd.Timestamp.now(tz="UTC")
             summaries, sectors = [], []
@@ -529,25 +529,26 @@ def show_market_summary():
                     frames, _ = get_history_batch(universe, "1mo", "1d")
                     moves = {}
                     for symbol, frame in frames.items():
-                        move = tools.latest_session_close_move(frame, symbol, now)
-                        if move is not None:
-                            moves[symbol] = move
+                        snapshot = tools.latest_session_snapshot(frame, symbol, now)
+                        if snapshot is not None:
+                            moves[symbol] = snapshot
                     summaries.append({"السوق": market, "في العينة": len(universe), "إغلاقات مطابقة": len(moves),
-                                      "صاعدة": sum(move > 0 for move in moves.values()),
-                                      "هابطة": sum(move < 0 for move in moves.values()),
-                                      "ثابتة": sum(move == 0 for move in moves.values())})
+                                      "صاعدة": sum(row["move"] > 0 for row in moves.values()),
+                                      "هابطة": sum(row["move"] < 0 for row in moves.values()),
+                                      "ثابتة": sum(row["move"] == 0 for row in moves.values())})
                     for symbol in sorted(moves)[:12]:
-                        sectors.append({"السوق": market, "القطاع": sector_name(symbol), "التغير %": moves[symbol]})
+                        sectors.append({"السوق": market, "القطاع": sector_name(symbol),
+                                        "التغير %": moves[symbol]["move"],
+                                        "تقدير قيمة التداول": moves[symbol]["value"]})
             st.session_state.breadth_output = key, summaries, sectors
         saved = st.session_state.get("breadth_output")
         if saved and saved[0] == key:
             st.dataframe(saved[1], hide_index=True, width="stretch")
             if saved[2]:
-                sector_table = pd.DataFrame(saved[2]).groupby(["السوق", "القطاع"], as_index=False).agg(
-                    الأسهم=("التغير %", "size"), متوسط_التغير=("التغير %", "mean"))
-                st.dataframe(sector_table.sort_values(["السوق", "متوسط_التغير"], ascending=[True, False]),
-                             hide_index=True, width="stretch")
-        st.caption("Yahoo Finance · العينة أول 40 سهمًا أبجديًا من آخر دفعة لكل سوق. يُحسب تغير الإغلاق لجلسات متطابقة، وتُصنّف القطاعات لأول 12 سهمًا متوفرًا من العينة.")
+                st.dataframe(tools.sector_activity(saved[2]), hide_index=True, width="stretch")
+        st.caption("Yahoo Finance · العينة أول 40 سهمًا أبجديًا من آخر دفعة لكل سوق. يُحسب تغير الإغلاق لجلسات متطابقة، "
+                   "وتُصنّف القطاعات لأول 12 سهمًا متوفرًا. قيمة التداول تقديرية (الإغلاق × الحجم)، "
+                   "وحصة كل قطاع محسوبة داخل عينة سوقه.")
 
 
 def show_journal_summary(records):

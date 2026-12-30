@@ -47,6 +47,13 @@ WORKSPACE_STYLE = """
     background: radial-gradient(ellipse at 100% 0%, #183f3d 0%, #10252e 52%, #0d1923 100%);
 }
 .st-key-nama_home_hero h1 { text-align: right; font-size: clamp(1.6rem, 4vw, 2.6rem); line-height: 1.35; }
+.st-key-nama_home_updates h3 { text-align: right; }
+:is(.st-key-nama_home_decision, .st-key-nama_chart_decision, .st-key-nama_scanner_decision) {
+    background: #122730;
+    border-color: #35545A;
+    border-radius: .9rem;
+}
+.st-key-nama_home_updates button { min-height: 44px; }
 .st-key-nama_home_links { direction: rtl; }
 .st-key-nama_home_links h3 { text-align: right; }
 .st-key-nama_navigation [role="tablist"] {

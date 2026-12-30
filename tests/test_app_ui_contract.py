@@ -14,6 +14,7 @@ def test_manual_search_preserved():
 
 def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
     import pandas as pd
+    import streamlit as st
     from streamlit.testing.v1 import AppTest
 
     from services import market_data, portfolio, universe
@@ -43,6 +44,7 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
                         lambda symbols, *_: ({s: history(s) for s in symbols}, []))
     monkeypatch.setattr(market_data, "get_history", history)
     monkeypatch.setattr(market_data, "get_fundamentals_news", lambda *_: ({}, []))
+    st.cache_data.clear()
 
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
 

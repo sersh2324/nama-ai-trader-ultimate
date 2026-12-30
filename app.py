@@ -37,7 +37,7 @@ from services import decision_tools, decision_ui, workspace_tools, workspace_too
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.17.0"
+VERSION = "1.18.0"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -209,6 +209,7 @@ with more_tab, st.container(key="nama_more_navigation"):
         key="more_tab", on_change="rerun",
     )
 
+watch = watch_rows(owner)
 with home_tab:
     with st.container(key="nama_home_hero"):
         st.title("ابدأ بسهم أو ابحث عن فرصة")
@@ -220,6 +221,8 @@ with home_tab:
                       on_click=st.session_state.__setitem__, args=("workspace_tab", "الشارت"))
             st.button("اكتشف الفرص", on_click=st.session_state.__setitem__,
                       args=("workspace_tab", "الفرص"))
+    if home_tab.open:
+        signal_review_ui.show_updates(owner, watch, company_label)
     with st.container(horizontal=True, gap="medium", key="nama_home_links"):
         with st.container(border=True):
             st.subheader("متابعتي")
@@ -1193,7 +1196,6 @@ with alerts_tab:
 
 with watch_tab:
     st.subheader("قائمة المراقبة")
-    watch = watch_rows(owner)
     if not watch:
         st.info("احفظ سهمًا من شاشة الشارت ليظهر هنا.")
     else:

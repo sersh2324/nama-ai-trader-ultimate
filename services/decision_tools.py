@@ -63,7 +63,8 @@ def market_name(symbol):
     return "السعودي" if symbol.endswith(".SR") else "الأمريكي"
 
 
-def latest_session_close_move(frame, symbol, now):
+def latest_session_snapshot(frame, symbol, now):
+    """Compare consecutive completed sessions and estimate traded value from the last bar."""
     completed = breakouts.completed_bars(frame, symbol, "1d", now)
     if len(completed) < 2:
         return None
@@ -80,7 +81,34 @@ def latest_session_close_move(frame, symbol, now):
     if date != expected.date() or previous_date != calendar.previous_session(expected).date():
         return None
     close, previous = completed["Close"].iloc[-1], completed["Close"].iloc[-2]
-    return float((close / previous - 1) * 100) if previous > 0 else None
+    if not np.isfinite(close) or not np.isfinite(previous) or min(close, previous) <= 0:
+        return None
+    volume = completed["Volume"].iloc[-1] if "Volume" in completed else np.nan
+    value = float(close * volume) if pd.notna(volume) and np.isfinite(volume) and volume >= 0 else None
+    return {"move": float((close / previous - 1) * 100), "value": value}
+
+
+def latest_session_close_move(frame, symbol, now):
+    latest = latest_session_snapshot(frame, symbol, now)
+    return latest["move"] if latest else None
+
+
+def sector_activity(rows):
+    """Measure liquidity inside each market's classified sample, in its own currency."""
+    frame = pd.DataFrame(rows)
+    grouped = frame.groupby(["السوق", "القطاع"], as_index=False, sort=False)
+    table = grouped.agg(**{
+        "عدد الأسهم": ("التغير %", "size"),
+        "صاعدة": ("التغير %", lambda values: int(values.gt(0).sum())),
+        "متوسط التغير %": ("التغير %", "mean"),
+        "أسهم لها حجم": ("تقدير قيمة التداول", "count"),
+        "تقدير قيمة التداول": ("تقدير قيمة التداول", lambda values: values.sum(min_count=1)),
+    })
+    total = table.groupby("السوق")["تقدير قيمة التداول"].transform("sum")
+    table["حصة التداول في العينة %"] = table["تقدير قيمة التداول"].div(total.where(total > 0)).mul(100)
+    table.insert(1, "العملة", table["السوق"].map({"السعودي": "ريال", "الأمريكي": "دولار"}))
+    return table.sort_values(["السوق", "حصة التداول في العينة %", "متوسط التغير %"],
+                             ascending=[True, False, False]).round(2)
 
 
 def journal_summary(records):

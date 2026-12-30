@@ -7,6 +7,27 @@ import pandas as pd
 from services import breakouts, signal_quality
 from services.chart_status import market_calendar
 
+OUTSIDE_ENTRY_RANGE = "الافتتاح خارج نطاق الدخول"
+
+
+def recent_changes(rows, watch_symbols, tracked_ids, after, now):
+    """Use the time NAMA observed a change, even if the candle began earlier."""
+    latest = {}
+    for row in rows:
+        key = row["opportunity"]
+        if not row.get("setup") or (key not in tracked_ids and row["symbol"] not in watch_symbols):
+            continue
+        observed = pd.Timestamp(row["observed_at"])
+        if not after < observed <= now:
+            continue
+        bar = pd.Timestamp(row["bar"])
+        if bar.tz is None:
+            bar = bar.tz_localize(signal_quality.zone_for(row["symbol"]))
+        order = observed, bar, row["state"] != breakouts.OPEN
+        if key not in latest or order > latest[key][0]:
+            latest[key] = order, row
+    return [row for _, row in sorted(latest.values(), key=lambda change: change[0][0], reverse=True)]
+
 
 def published(rows):
     grouped = {}
@@ -77,7 +98,7 @@ def evaluate(records, bars, fee, slippage):
     if not positive_price(price):
         return {**result, "المحاكاة": "سعر الافتتاح غير متاح"}
     if not lower <= price <= upper:
-        return {**result, "المحاكاة": "الافتتاح خارج نطاق الدخول"}
+        return {**result, "المحاكاة": OUTSIDE_ENTRY_RANGE}
     if terminal is None:
         return {**result, "المحاكاة": "دخول افتراضي · المتابعة مفتوحة"}
     end = pd.Timestamp(terminal["bar"])

@@ -4,9 +4,65 @@ import pandas as pd
 import streamlit as st
 
 from services import breakouts, monitoring, research, signal_ledger, signal_quality, signal_review
+from services import workspace_tools_ui as workspace
 from services.backtest import run_backtest
+from services.breakout_ui import refresh_tracked, show_decision, tracked_opportunities
 from services.market_data import get_history
 from services.workspace_tools_ui import company_events
+
+INTERVAL_LABELS = {
+    "1m": "دقيقة", "2m": "دقيقتان", "5m": "5 دقائق", "15m": "15 دقيقة",
+    "30m": "30 دقيقة", "60m": "ساعة", "1h": "ساعة", "1d": "يومي", "1wk": "أسبوعي", "1mo": "شهري",
+}
+
+
+def show_updates(owner, watch, title):
+    with st.container(key="nama_home_updates"):
+        st.subheader("وش تغيّر من آخر مراجعة؟")
+        symbols = {symbol for symbol, _, _ in watch}
+        tracking = tracked_opportunities(owner)
+        if not symbols and not tracking:
+            st.caption("احفظ سهمًا للمراقبة أو تابع فرصة حتى تظهر مستجداتها هنا.")
+            return
+        now = pd.Timestamp.now(tz="UTC")
+        if any(not events or events[-1]["kind"] not in breakouts.TERMINAL for _, events in tracking.values()):
+            if st.button("تحقّق من الفرص المتابَعة"):
+                with st.spinner("جارٍ التحقق من الشموع المكتملة…"):
+                    _, warnings = refresh_tracked(owner, tracking, now)
+                now = pd.Timestamp.now(tz="UTC")
+                if warnings:
+                    with st.expander("تعذّر تحديث بعض الفرص"):
+                        for warning in warnings:
+                            st.write(warning)
+        tracked = {signal_ledger.source_id(item) for item, _ in tracking.values()}
+        previous = workspace.items(owner, "signal_updates").get("last_review")
+        after = pd.Timestamp(previous["observed_at"]) if previous else now - pd.Timedelta(days=7)
+        changes = signal_review.recent_changes(signal_ledger.recent(owner), symbols, tracked, after, now)
+        if previous:
+            st.caption(f"آخر مراجعة {after.tz_convert('Asia/Riyadh'):%d/%m/%Y %H:%M} بتوقيت الرياض.")
+        else:
+            st.caption("أحدث التغيّرات التي رصدها نماء خلال آخر 7 أيام.")
+        if not changes:
+            st.caption("لا توجد مستجدات مرصودة للأسهم والفرص التي تتابعها.")
+            return
+        by_id = {row["opportunity"]: row for row in changes}
+        chosen = st.selectbox(f"فرص لها مستجدات ({len(changes)})", list(by_id), key="home_signal_update",
+                              format_func=lambda key: f"{title(by_id[key]['symbol'])} · {by_id[key]['state']} · "
+                              f"{INTERVAL_LABELS.get(by_id[key]['interval'], by_id[key]['interval'])}")
+        row = by_id[chosen]
+        show_decision(row["setup"], row["state"], location="home", close=row["candle"]["Close"],
+                      candle=row["bar"], observed=row["observed_at"])
+        with st.container(horizontal=True, gap="small"):
+            st.button("افتح شمعة المستجد على الشارت", on_click=st.session_state.__setitem__,
+                      args=("open_breakout", {**row["setup"], "focus_at": row["bar"]}))
+            if st.button("تمت مراجعة المستجدات"):
+                checkpoint = {"id": "last_review", "observed_at": changes[0]["observed_at"]}
+                if previous and not workspace.update(owner, "signal_updates", previous, checkpoint):
+                    st.warning("تغيّر وقت المراجعة من جلسة أخرى. أعد فتح الصفحة.")
+                else:
+                    if not previous:
+                        workspace.save(owner, "signal_updates", checkpoint)
+                    st.rerun()
 
 
 def show_performance(owner, fee, slippage):
@@ -17,17 +73,24 @@ def show_performance(owner, fee, slippage):
         market_code = "XSAU" if market == "السعودي" else "XNYS"
         records = [row for row in signal_ledger.recent(owner)
                    if row["market"] == market_code and rule in ("الكل", row["rule"])]
-        groups = signal_review.published(records)
-        st.caption("يعرض أحدث 12 فرصة من سجل أدلتك. يشمل الحالات الفاشلة والمنتظرة. تُجلب الشموع عند طلب المراجعة.")
+        intervals = sorted({row["interval"] for row in records})
+        selected_interval = st.selectbox("فاصل الإشارة", ["الكل", *intervals],
+                                         format_func=lambda key: INTERVAL_LABELS.get(key, key))
+        groups = signal_review.published(row for row in records if selected_interval in ("الكل", row["interval"]))
+        groups = dict(sorted(groups.items(), key=lambda pair: pd.Timestamp(pair[1][0]["observed_at"]),
+                             reverse=True)[:12])
+        st.caption("أحدث 12 فرصة مطابقة من سجل أدلتك، بما فيها الفرص المنتظرة والملغاة. "
+                   "تُجلب الشموع عند طلب المراجعة.")
         if not groups:
-            st.info("لا توجد فرص موثّقة لهذا السوق والقاعدة.")
+            st.info("لا توجد فرص موثّقة تطابق التصفية الحالية.")
             return
-        signature = (owner, market, rule, fee, slippage, tuple(sorted(groups)))
+        confirmed = {key for key, history in groups.items() if any(row["state"] == breakouts.ENTRY for row in history)}
+        signature = ("observed-sample", owner, market, rule, selected_interval, fee, slippage, tuple(sorted(groups)))
         if st.button("راجع نتائج الإشارات"):
             now = pd.Timestamp.now(tz="UTC")
             cache, table, updates = {}, [], []
             with st.spinner("جارٍ مراجعة الشموع من مصادر الإشارات الأصلية…"):
-                for history in list(groups.values())[:12]:
+                for opportunity, history in groups.items():
                     item = history[0].get("setup")
                     if not item:
                         continue
@@ -39,8 +102,10 @@ def show_performance(owner, fee, slippage):
                         cache[key] = bars, signal_quality.assess(symbol, interval, bars, now, feed=item.get("feed"))
                     bars, quality = cache[key]
                     if quality.usable and item.get("rule_version") == signal_ledger.RULE_VERSION:
-                        changes = record_changes(history, item, bars, now)
+                        changes = record_changes(history, item, bars, pd.Timestamp.now(tz="UTC"))
                         updates.extend(changes)
+                        if any(row["state"] == breakouts.ENTRY for row in changes):
+                            confirmed.add(opportunity)
                         by_key = {signal_ledger.key(row): row for row in history}
                         for row in changes:
                             by_key.setdefault(signal_ledger.key(row), row)
@@ -48,13 +113,27 @@ def show_performance(owner, fee, slippage):
                     result = signal_review.evaluate(history, bars, fee, slippage)
                     table.append({"السهم": symbol, "القاعدة": breakouts.STRATEGIES.get(
                         item.get("strategy", breakouts.KEY), "قاعدة سابقة"),
-                        "أول رصد": history[0]["observed_at"], "المصدر": history[0]["origin"], **result,
+                        "الفاصل": INTERVAL_LABELS.get(interval, interval),
+                        "أول رصد بتوقيت الرياض": pd.Timestamp(history[0]["observed_at"]).tz_convert(
+                            "Asia/Riyadh").strftime("%d/%m/%Y %H:%M"),
+                        "المصدر": history[0]["origin"], **result,
                         "جودة البيانات": quality.status})
                 signal_ledger.save(owner, updates)
-                st.session_state.forward_review = signature, table, now
+                st.session_state.forward_review = signature, table, pd.Timestamp.now(tz="UTC"), len(confirmed)
         saved = st.session_state.get("forward_review")
-        if saved and saved[0] == signature:
-            st.dataframe(saved[1], hide_index=True, width="stretch")
+        current = saved and saved[0] == signature
+        observed_metric, confirmed_metric = st.columns(2)
+        observed_metric.metric("فرص موثقة في العينة", len(groups))
+        confirmed_metric.metric("فرص تأكّد دخولها", max(saved[3], len(confirmed)) if current else len(confirmed))
+        if current:
+            rows = saved[1]
+            returns = [row["عائد بعد التكاليف %"] for row in rows if row["عائد بعد التكاليف %"] is not None]
+            missed, completed, average = st.columns(3)
+            missed.metric("افتتاح خارج نطاق الدخول",
+                          sum(row["المحاكاة"] == signal_review.OUTSIDE_ENTRY_RANGE for row in rows))
+            completed.metric("محاكاة اكتمل دخولها وخروجها", len(returns))
+            average.metric("متوسط العائد بعد التكاليف", f"{sum(returns)/len(returns):+.2f}%" if returns else "—")
+            st.dataframe(rows, hide_index=True, width="stretch")
             st.caption(f"المراجعة {saved[2].tz_convert('Asia/Riyadh'):%Y-%m-%d %H:%M} بتوقيت الرياض · "
                        f"الرسوم {fee:g}% والانزلاق {slippage:g}% لكل صفقة مكتملة. جميع النتائج افتراضية.")
 

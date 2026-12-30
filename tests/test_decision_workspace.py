@@ -93,6 +93,19 @@ def test_market_breadth_rejects_old_quotes(symbol, days, now):
     assert tools.latest_session_close_move(frame, symbol, pd.Timestamp(now) + pd.Timedelta(days=1)) is None
 
 
+def test_sector_activity_calculates_each_market_share_and_keeps_missing_volume_visible():
+    cols = ["السوق", "القطاع", "التغير %", "تقدير قيمة التداول"]
+    rows = pd.DataFrame([
+        ("السعودي", "طاقة", 2, 600), ("السعودي", "طاقة", -1, None),
+        ("السعودي", "تقنية", 1, 400), ("الأمريكي", "طاقة", 1, 1200),
+    ], columns=cols).to_dict("records")
+    result = tools.sector_activity(rows).set_index(["السوق", "القطاع"])
+    saudi_energy = result.loc[("السعودي", "طاقة")]
+    assert saudi_energy["عدد الأسهم"] == 2 and saudi_energy["أسهم لها حجم"] == 1
+    assert saudi_energy["حصة التداول في العينة %"] == 60
+    assert result.loc[("الأمريكي", "طاقة"), "حصة التداول في العينة %"] == 100
+
+
 def test_tracking_reopens_from_private_store_and_journal_accepts_old_reviews(monkeypatch, tmp_path):
     monkeypatch.setattr(portfolio, "DB_PATH", tmp_path / "tools.db")
     frame = price_bars([100] * 22)
