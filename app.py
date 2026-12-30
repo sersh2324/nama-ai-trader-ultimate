@@ -16,6 +16,7 @@ from services.breakout_ui import (follow_action, show_card, show_chart_signal, s
                                   show_telegram_settings, tracked_opportunities)
 from services import opportunity_flow as flow
 from services import research_ui, signal_ledger, signal_quality, signal_review_ui
+from services import training_ui, usage, workspace_growth_ui
 from services.position_alerts_ui import show_position_alerts
 from services.lightweight_chart import show_lightweight_chart
 from services.live_prices import FEEDS, StockStream, merge_minutes
@@ -37,7 +38,7 @@ from services import decision_tools, decision_ui, workspace_tools, workspace_too
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -48,6 +49,7 @@ st.set_page_config(page_title="NAMA AI Trader", page_icon="📈", layout="wide",
 initialize()
 st.html(WORKSPACE_STYLE)
 owner = account_owner()
+usage.record(owner, "visit")
 
 decision_frame = st.session_state.pop("open_decision_frame", None)
 if decision_frame:
@@ -222,6 +224,7 @@ with home_tab:
             st.button("اكتشف الفرص", on_click=st.session_state.__setitem__,
                       args=("workspace_tab", "الفرص"))
     if home_tab.open:
+        training_ui.show_first_opportunity(owner)
         signal_review_ui.show_updates(owner, watch, company_label)
     with st.container(horizontal=True, gap="medium", key="nama_home_links"):
         with st.container(border=True):
@@ -245,8 +248,10 @@ with market_tab:
     market_metrics[1].metric("أسهم الماسح اليدوي", len(symbols))
     market_metrics[2].metric("السهم المختار", detail_symbol or "—")
     if (market_tab.open and more_tab.open):
+        workspace_growth_ui.show_data_health(discovery_warnings)
         decision_ui.show_market_summary()
         decision_ui.show_grid(owner, list(dict.fromkeys([*popular, *analysis_options])), company_label)
+        usage.show_admin(owner)
 
 with scanner_tab:
     st.subheader('فرص السوق')
@@ -302,11 +307,14 @@ with scanner_tab:
         return [f"طابق شروط المرشح التحليلي بدرجة {candidate['score']}، ولم تظهر فرصة اختراق أو إعادة اختبار."]
 
     if scanner_tab.open:
+        workspace_growth_ui.show_rules(owner)
         signal_review_ui.show_scan_explanation(list(dict.fromkeys([*picker_options, *scan_symbols])),
                                                scan_symbols, company_label, (scan_key, filters), diagnose_symbol)
 
     if st.button('🔎 بدء فحص الفرص', type='primary', disabled=not scan_symbols):
         rows, errors, snapshots, usable, evidence, health = [], [], {}, {}, [], {}
+        stages = dict.fromkeys(scan_symbols, "no_data")
+        usage.record(owner, "scanner")
         st.session_state.scan_started_at = scan_started = pd.Timestamp.now(tz="UTC")
         bar = st.progress(0)
         progress_text = st.empty()
@@ -319,6 +327,7 @@ with scanner_tab:
             if text_filter and text_filter.trend and interval != "1d":
                 daily, daily_errors = get_history_batch(batch, "6mo", "1d")
                 errors.extend(daily_errors)
+            batch_observed_at = pd.Timestamp.now(tz="UTC")
             for sym in batch:
                 try:
                     closed = breakouts.completed_bars(histories.get(sym, pd.DataFrame()), sym, interval, scan_started)
@@ -327,6 +336,7 @@ with scanner_tab:
                     if not quality.usable:
                         continue
                     usable[sym] = closed
+                    stages[sym] = "no_match"
                     if text_filter and not research_ui.shows_match(
                             text_filter, closed, daily.get(sym, pd.DataFrame()), sym, scan_started):
                         continue
@@ -339,20 +349,27 @@ with scanner_tab:
                             for find in (breakouts.make_setup, breakouts.make_retest):
                                 item = find(closed, sym, period, interval)
                                 if item:
+                                    stages[sym] = "match"
                                     item["rule_version"] = signal_ledger.RULE_VERSION
-                                    evidence.extend(signal_ledger.observations(item, [], closed, scan_started))
+                                    evidence.extend(signal_ledger.observations(item, [], closed, batch_observed_at))
+                            if result["score"] >= threshold and result["signal"] != "لا توجد إشارة":
+                                stages[sym] = "match"
                         if result['score'] >= threshold:
                             add_alert(sym,result['score'],result['signal'],result['strategy'],'؛ '.join(result['reasons']))
                     elif sym in histories:
+                        stages[sym] = "error"
                         errors.append(f'{sym}: insufficient history')
                 except Exception as exc:
+                    stages[sym] = "error"
                     errors.append(f'{sym}: {str(exc)[:120]}')
             bar.progress(min(1.0,(start+len(batch))/len(scan_symbols)))
         bar.empty()
         progress_text.empty()
         rows.sort(key=lambda r:r['score'],reverse=True)
         st.session_state.scan_output = (scan_key, rows, errors, pd.Timestamp.now(tz='Asia/Riyadh').strftime('%Y-%m-%d %H:%M'), snapshots, health)
-        evidence.extend(signal_ledger.reassess(signal_ledger.recent(owner), usable, interval, scan_started))
+        scanned_at = pd.Timestamp.now(tz="UTC")
+        workspace_growth_ui.record_scan(stages, interval, scanned_at)
+        evidence.extend(signal_ledger.reassess(signal_ledger.recent(owner), usable, interval, scanned_at))
         signal_ledger.save(owner, evidence)
         markets_scanned = decision_ui.MARKETS if market == "السوقان معًا" else (market,)
         decision_ui.register_scan(snapshots, interval, period, st.session_state.scan_started_at,
@@ -567,6 +584,10 @@ with chart_tab:
             _, frame, feed = detail
             alpaca_status = st.session_state.get("chart_alpaca_status")
             if frame.empty:
+                if chart_tab.open and not historical:
+                    workspace_growth_ui.record_chart(
+                        detail_symbol, "Alpaca ثم Yahoo Finance" if can_refresh_live else "Yahoo Finance",
+                        alpaca_status or "لم تتوفر أسعار", None, None, pd.Timestamp.now(tz="UTC"))
                 st.info("لم تتوفر أسعار لهذا الرمز والفاصل. جرّب فاصلًا آخر أو حدّث البيانات.")
                 if alpaca_status:
                     st.caption(alpaca_status)
@@ -664,6 +685,9 @@ with chart_tab:
             data_quality = signal_quality.assess(detail_symbol, chart_interval, completed, now, feed=feed,
                                                  stale=st.session_state.chart_stale,
                                                  live_trade=quality == "لحظي · صفقة حديثة")
+            if chart_tab.open and not historical and not focused:
+                workspace_growth_ui.record_chart(detail_symbol, source, live_caption or quality,
+                                                 received_at, shown_start, now)
             with st.container(border=True, key="price_data_card"):
                 st.write(f"**{quality}** · {source}")
                 if not historical and not focused and data_quality.status != quality:
@@ -722,7 +746,9 @@ with chart_tab:
                 warning = data_quality.status if not data_quality.usable and not historical and not focused else None
                 if warning is None:
                     signal_events, warning = breakouts.follow(setup_for_chart, closed, signal_events)
-                show_chart_signal(setup_for_chart, signal_events, warning)
+                quote = (float(last["Close"]), source, shown_at) if (
+                    not historical and not focused and data_quality.usable) else None
+                show_chart_signal(setup_for_chart, signal_events, warning, quote=quote)
                 if st.button("اختبر هذه الفرصة", key="backtest_chart_opportunity"):
                     st.session_state.open_opportunity_backtest = setup_for_chart
                     st.rerun(scope="app")
@@ -882,6 +908,9 @@ with chart_tab:
                                   args=("chart_refresh_requested", True))
             if watch_action.button("حفظ للمراقبة", width="stretch"):
                 save_watch(owner, detail_symbol, "السعودي" if currency == "SAR" else "الأمريكي")
+            if chart_tab.open and not historical and not focused:
+                training_ui.show_paper(owner, detail_symbol, currency, float(last["Close"]), source, shown_at,
+                                       eligible=data_quality.usable and data_quality.market_open)
             if scenario:
                 with st.container(border=True, key="scenario_card"):
                     bias = {"صاعد": "صعود محتمل", "هابط": "هبوط محتمل",
@@ -1207,6 +1236,7 @@ with watch_tab:
     show_saved_scenarios(owner, active=(watch_tab.open and follow_tab.open))
     if watch_tab.open and follow_tab.open:
         signal_review_ui.show_session(owner, list(dict.fromkeys(row[0] for row in watch)), company_label)
+        workspace_growth_ui.show_session_review(owner, company_label)
         signal_review_ui.show_risk(tracked_opportunities(owner))
 
 st.divider()

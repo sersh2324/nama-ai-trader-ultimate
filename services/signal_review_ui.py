@@ -3,7 +3,7 @@
 import pandas as pd
 import streamlit as st
 
-from services import breakouts, monitoring, research, signal_ledger, signal_quality, signal_review
+from services import breakouts, monitoring, research, signal_ledger, signal_quality, signal_review, usage
 from services import workspace_tools_ui as workspace
 from services.backtest import run_backtest
 from services.breakout_ui import refresh_tracked, show_decision, tracked_opportunities
@@ -24,6 +24,7 @@ def show_updates(owner, watch, title):
         if not symbols and not tracking:
             st.caption("احفظ سهمًا للمراقبة أو تابع فرصة حتى تظهر مستجداتها هنا.")
             return
+        usage.record(owner, "signal_follow")
         now = pd.Timestamp.now(tz="UTC")
         if any(not events or events[-1]["kind"] not in breakouts.TERMINAL for _, events in tracking.values()):
             if st.button("تحقّق من الفرص المتابَعة"):

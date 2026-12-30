@@ -5,6 +5,7 @@ import streamlit as st
 
 from services import breakouts, signal_ledger, signal_quality, opportunity_flow as flow, workspace_tools_ui as storage
 from services import opportunity_notifications as notifications
+from services import training
 from services.monitoring import load_prices
 from services.charts import price_chart
 from services.market_data import get_history_batch
@@ -24,7 +25,7 @@ def tracking_payload(item, events):
     return {"id": flow.record_id(item), "setup": item, "events": events}
 
 
-def show_decision(item, state, *, location, close=None, candle=None, observed=None, warning=None):
+def show_decision(item, state, *, location, close=None, candle=None, observed=None, warning=None, quote=None):
     """Render the same saved levels and next condition wherever a signal appears."""
     levels = item["levels"]
     currency = "ريال" if item["symbol"].endswith(".SR") else "دولار"
@@ -51,6 +52,13 @@ def show_decision(item, state, *, location, close=None, candle=None, observed=No
             st.caption("بعد التأكيد، إغلاق شمعة تحت المقاومة يعطي إشارة خروج إذا لم يُرصد الوقف أو الهدف.")
         if state == breakouts.ENTRY and close is not None and close > ceiling:
             st.warning("إغلاق التأكيد تجاوز الحد الأعلى لمنطقة الدخول.")
+        if quote and state not in breakouts.TERMINAL:
+            price, source, checked_at = quote
+            assessment, ratio = training.entry_check(price, levels)
+            st.write(f"**فحص نطاق الدخول** · {price:,.4f} {currency} · {assessment}")
+            if ratio is not None:
+                st.caption(f"العائد إلى المخاطرة من هذا السعر {ratio:.2f} قبل التكاليف.")
+            st.caption(f"{source} · {checked_at} بتوقيت الرياض. الفحص يعتمد على السعر المعروض.")
         st.caption(f"{signal_ledger.source_label(item)} · {item['interval']} · "
                    f"بداية شمعة الدليل {local:%d/%m/%Y %H:%M} بتوقيت الرياض")
         if observed is not None:
@@ -60,11 +68,11 @@ def show_decision(item, state, *, location, close=None, candle=None, observed=No
             st.warning(warning)
 
 
-def show_chart_signal(item, events, warning, *, location="chart"):
+def show_chart_signal(item, events, warning, *, location="chart", quote=None):
     latest = events[-1] if events else None
     show_decision(item, flow.current_state(item, events), location=location,
                   close=latest["close"] if latest else item["close"], candle=latest["at"] if latest else None,
-                  warning=warning)
+                  warning=warning, quote=quote)
 
 
 def show_card(item, frame, owner=None):
@@ -75,7 +83,14 @@ def show_card(item, frame, owner=None):
     currency = "SAR" if symbol.endswith(".SR") else "USD"
     with st.container(border=True):
         st.markdown(f"### {symbol}")
-        show_chart_signal(item, events, None, location="scanner")
+        quote = None
+        if not frame.empty:
+            stamp = pd.Timestamp(frame.index[-1])
+            if stamp.tz is None:
+                stamp = stamp.tz_localize(signal_quality.zone_for(symbol))
+            quote = (float(frame["Close"].iloc[-1]), "إغلاق آخر شمعة في الفحص · Yahoo Finance",
+                     stamp.tz_convert("Asia/Riyadh").strftime("%d/%m/%Y %H:%M"))
+        show_chart_signal(item, events, None, location="scanner", quote=quote)
         if not frame.empty:
             st.plotly_chart(price_chart(frame, [], currency, levels=levels), width="stretch",
                             key="breakout_preview")

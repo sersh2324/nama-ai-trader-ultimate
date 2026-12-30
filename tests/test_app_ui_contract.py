@@ -91,11 +91,13 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
     assert not app.exception
     assert app.radio(key="market").value == "السعودي"
     assert app.selectbox(key="detail_sym").value == "2222.SR"
+    assert app.session_state["market_data_charts"]["السعودي"]["symbol"] == "2222.SR"
     monkeypatch.setattr(market_data, "get_history_batch", lambda symbols, *_: ({s: bars for s in symbols}, []))
     button("🔎 بدء فحص الفرص").click().run()
     assert not app.exception
     assert not app.session_state["scan_output"][1]
     assert "تقادم" in app.session_state["scan_output"][-1]["2222.SR"]
+    assert app.session_state["market_data_scans"]["السعودي"]["stages"] == ["no_data"]
 
 
 def test_opportunity_card_confirmation_and_options(monkeypatch):
