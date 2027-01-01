@@ -3,7 +3,7 @@
 import pandas as pd
 import streamlit as st
 
-from services import breakouts, signal_ledger, training, usage
+from services import breakouts, scan_health, signal_ledger, training, usage
 from services.chart_status import equity_session_close, market_calendar
 from services.charts import price_chart
 
@@ -163,10 +163,9 @@ def show_data_health(discovery_warnings):
             if scan:
                 stages = scan["stages"]
                 st.caption(f"آخر دفعة Yahoo Finance · {scan['interval']} · {riyadh_time(scan['at'])} بتوقيت الرياض")
-                st.write(f"فُحص {len(stages)} رمزًا · طابق الشروط {stages.count('match')} · "
-                         f"بيانات صالحة بلا تطابق {stages.count('no_match')} · "
-                         f"بيانات ناقصة أو قديمة {stages.count('no_data')} · "
-                         f"تعذّر تقييمها {stages.count('error')}")
+                st.write(f"فُحص {len(stages)} رمزًا · {scan_health.summary(stages)}")
+                if stages.count("no_data"):
+                    st.caption(f"بيانات ناقصة أو قديمة في سجل سابق: {stages.count('no_data')}")
             else:
                 st.caption("لم تُفحص دفعة من هذا السوق في الجلسة الحالية.")
             chart = charts.get(market)

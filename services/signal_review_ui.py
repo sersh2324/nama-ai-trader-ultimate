@@ -5,6 +5,7 @@ import streamlit as st
 
 from services import breakouts, monitoring, research, signal_ledger, signal_quality, signal_review, usage
 from services import workspace_tools_ui as workspace
+from services import waiting_ui
 from services.backtest import run_backtest
 from services.breakout_ui import refresh_tracked, show_decision, tracked_opportunities
 from services.market_data import get_history
@@ -14,6 +15,33 @@ INTERVAL_LABELS = {
     "1m": "دقيقة", "2m": "دقيقتان", "5m": "5 دقائق", "15m": "15 دقيقة",
     "30m": "30 دقيقة", "60m": "ساعة", "1h": "ساعة", "1d": "يومي", "1wk": "أسبوعي", "1mo": "شهري",
 }
+
+
+def show_attention(owner, watch, title):
+    st.subheader("يستحق انتباهك")
+    symbols = {symbol for symbol, _, _ in watch}
+    tracked = {signal_ledger.source_id(item) for item, _ in tracked_opportunities(owner).values()}
+    now = pd.Timestamp.now(tz="UTC")
+    after = now - pd.Timedelta(days=7)
+    actionable = {breakouts.ENTRY, breakouts.CANCEL, breakouts.EXIT, breakouts.TARGET, breakouts.STOP}
+    signals = signal_review.recent_changes(signal_ledger.recent(owner), symbols, tracked, after, now)
+    entries = [(row["observed_at"], "إشارة", row["setup"], row["bar"], row["state"])
+               for row in signals if row["state"] in actionable]
+    for record in workspace.items(owner, waiting_ui.KIND).values():
+        outcome = record.get("outcome")
+        if outcome and after <= pd.Timestamp(record["reviewed_at"]) <= now:
+            entries.append((record["reviewed_at"], "نتيجة انتظار", record["setup"], outcome["at"], outcome["kind"]))
+    if not entries:
+        st.caption("احفظ سهمًا أو تابع فرصة لتظهر هنا تغيّراتها ونتائج قرارات الانتظار.")
+        return
+    distinct = {(signal_ledger.source_id(item), bar, state): (at, kind, item, bar, state)
+                for at, kind, item, bar, state in entries}
+    for index, (_, kind, item, bar, state) in enumerate(
+            sorted(distinct.values(), key=lambda row: pd.Timestamp(row[0]), reverse=True)[:4]):
+        with st.container(border=True, horizontal=True, vertical_alignment="center"):
+            st.write(f"**{title(item['symbol'])}** · {kind} · {state}")
+            st.button("افتح شمعة الحدث", key=f"attention_candle_{index}", on_click=st.session_state.__setitem__,
+                      args=("open_breakout", {**item, "focus_at": bar}))
 
 
 def show_updates(owner, watch, title):

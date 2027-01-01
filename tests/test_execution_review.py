@@ -86,3 +86,4 @@ show_journal(None, str)
     next(b for b in app.button if b.label == "راجع ما حدث بعد قرار الانتظار").click().run()
     assert not app.exception
     assert any(b.label == "افتح شمعة النتيجة" for b in app.button)
+    assert app.session_state[key][record["id"]]["outcome"]["kind"] == breakouts.TARGET

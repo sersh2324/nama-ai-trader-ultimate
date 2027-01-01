@@ -87,9 +87,16 @@ def show_journal(owner, title):
                 raw = monitoring.load_prices({**item, "feed": item.get("feed")})
                 result = review_wait(record, raw, now)
                 st.session_state.wait_review = (owner, chosen, result)
+                if result.event and result.event != record.get("outcome"):
+                    updated = {**record, "outcome": result.event,
+                               "reviewed_at": pd.Timestamp.now(tz="UTC").isoformat()}
+                    if not storage.update(owner, KIND, record, updated):
+                        st.caption("تغيّر سجل القرار من جلسة أخرى. أعد فتحه لرؤية آخر نتيجة محفوظة.")
         saved = st.session_state.get("wait_review")
-        if saved and saved[:2] == (owner, chosen):
-            result = saved[2]
+        result = saved[2] if saved and saved[:2] == (owner, chosen) else None
+        if result is None and record.get("outcome"):
+            result = Review(flow.explain_state(item, record["outcome"]["kind"]), record["outcome"])
+        if result:
             st.write(result.message)
             if result.event:
                 event = result.event

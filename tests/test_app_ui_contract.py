@@ -24,7 +24,7 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
     us_directory = {f"A{i:03}": f"Company {i}" for i in range(260)}
     us_directory.update({"AAPL": "Apple", "ZZZ": "Last test company"})
     monkeypatch.setattr(universe, "discover_us", lambda: (us_directory, []))
-    monkeypatch.setattr(universe, "discover_sa", lambda: ({"2222.SR": "أرامكو"}, []))
+    monkeypatch.setattr(universe, "discover_sa", lambda: ({"2222.SR": "أرامكو", "1120.SR": "الراجحي"}, []))
     index = pd.date_range("2025-01-01", periods=90, freq="D")
     close = pd.Series(range(100, 190), index=index, dtype=float)
     bars = pd.DataFrame({"Open": close, "Close": close, "High": close + 1,
@@ -41,7 +41,7 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
         return frame
 
     monkeypatch.setattr(market_data, "get_history_batch",
-                        lambda symbols, *_: ({s: history(s) for s in symbols}, []))
+                        lambda symbols, *_: ({s: history(s) for s in symbols if s != "1120.SR"}, []))
     monkeypatch.setattr(market_data, "get_history", history)
     monkeypatch.setattr(market_data, "get_fundamentals_news", lambda *_: ({}, []))
     st.cache_data.clear()
@@ -80,10 +80,23 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
     button("🔎 بدء فحص الفرص").click().run()
     assert not app.exception
     assert app.session_state["scan_output"][1][0]["symbol"] == "2222.SR"
+    assert app.session_state["scan_diagnostics"][1]["1120.SR"] == "missing"
+    calls = []
+
+    def retry(symbols, *_):
+        calls.append(symbols)
+        return {s: history(s) for s in symbols}, []
+
+    monkeypatch.setattr(market_data, "get_history_batch", retry)
+    button("إعادة فحص المتعذّر (1)").click().run()
+    assert not app.exception
+    assert calls == [["1120.SR"]]
+    assert set(app.session_state["scan_output"][4]) == {"1120.SR", "2222.SR"}
     for label in ("تحديث الأسعار", "تحميل الأخبار والأساسيات", "تشغيل الاختبار التاريخي"):
         button(label).click().run()
         assert not app.exception
     assert app.session_state["bt_output"][2]["trades"] > 0
+    assert app.session_state["bt_output"][2]["buy_hold_pct"] > 0
     button("حفظ للمراقبة").click().run()
     assert list(app.session_state["guest_watch"]) == ["2222.SR"]
     app.radio(key="market").set_value("الأمريكي").run()
@@ -96,8 +109,9 @@ def test_streamlit_scan_and_market_switch(monkeypatch, tmp_path):
     button("🔎 بدء فحص الفرص").click().run()
     assert not app.exception
     assert not app.session_state["scan_output"][1]
+    assert not any(item.value == "لم يتم الفحص بعد." for item in app.info)
     assert "تقادم" in app.session_state["scan_output"][-1]["2222.SR"]
-    assert app.session_state["market_data_scans"]["السعودي"]["stages"] == ["no_data"]
+    assert app.session_state["market_data_scans"]["السعودي"]["stages"] == ["stale", "stale"]
 
 
 def test_opportunity_card_confirmation_and_options(monkeypatch):

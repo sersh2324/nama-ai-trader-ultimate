@@ -26,14 +26,26 @@ def _controls(account, symbol, currency, price, source, at, *, key, eligible=Tru
     return None
 
 
-def show_first_opportunity(owner):
-    with st.expander("جرّب أول فرصة"):
+def start_first_opportunity(owner):
+    if not st.session_state.get("training_started"):
+        usage.record(owner, "demo_open")
+        st.session_state.training_started = True
+    st.session_state.training_visible = True
+
+
+def show_first_opportunity(owner, *, from_home=False):
+    panel = st.container(border=True, key="nama_training") if from_home else st.expander("جرّب أول فرصة")
+    with panel:
+        if from_home:
+            with st.container(horizontal=True):
+                st.subheader("جرّب أول فرصة")
+                st.button("إخفاء المثال", on_click=st.session_state.__setitem__,
+                          args=("training_visible", False))
         st.caption("مثال بأسعار تعليمية ثابتة يمكنك تجربته في أي وقت.")
         if not st.session_state.get("training_started"):
             if not st.button("ابدأ المثال التدريبي", type="primary"):
                 return
-            st.session_state.training_started = True
-            usage.record(owner, "demo_open")
+            start_first_opportunity(owner)
         market = st.radio("سوق المثال", ("السعودي", "الأمريكي"), horizontal=True, key="training_market")
         currency = "SAR" if market == "السعودي" else "USD"
         symbol = "مثال سعودي" if market == "السعودي" else "مثال أمريكي"
@@ -71,6 +83,12 @@ def show_first_opportunity(owner):
             st.rerun()
         if final_bar:
             st.caption("اكتمل المثال. تقدر تراجع القرارات أو تسجّل بيعًا تدريبيًا بالشمعة الأخيرة.")
+            if from_home:
+                next_scan, next_symbol = st.columns(2)
+                next_scan.button("انتقل لفحص السوق", type="primary", on_click=st.session_state.__setitem__,
+                                 args=("workspace_tab", "الفرص"))
+                next_symbol.button("افتح شارت سهم واحفظه", on_click=st.session_state.__setitem__,
+                                   args=("workspace_tab", "الشارت"))
         if account["fills"] or state["waits"]:
             with st.expander("مراجعة قرارات المثال"):
                 st.metric("قيمة الحساب بسعر الشمعة المعروضة", f"{account['cash'] + held * close:,.2f} {currency}")

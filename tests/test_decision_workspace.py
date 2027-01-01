@@ -17,6 +17,28 @@ def price_bars(closes, start="2025-01-06"):
     return frame
 
 
+def test_review_opens_signal_candle_from_frozen_history():
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_string("""
+import pandas as pd
+from services.decision_ui import show_backtest_candle
+index = pd.date_range("2025-01-06", periods=3)
+bars = pd.DataFrame({"Open": [100, 102, 103], "High": [103, 103, 105],
+                     "Low": [99, 101, 102], "Close": [102, 103, 104], "Volume": [500, 600, 500]},
+                    index=index)
+trades = pd.DataFrame([{"signal_date": str(index[0]), "signal_reason": "اختبار الإشارة",
+                        "entry_date": str(index[1]), "exit_trigger_date": str(index[1]),
+                        "exit_date": str(index[2]), "entry": 102, "exit": 103,
+                        "reason": "تحقق الهدف", "return_pct": 0.98}])
+show_backtest_candle(trades, bars, "AAPL")
+""").run()
+    next(button for button in app.button if button.label == "اعرض شمعة صفقة المحاكاة").click().run()
+    assert not app.exception
+    assert any("2025-01-06" in item.value and "اختبار الإشارة" in item.value for item in app.caption)
+    assert len(app.get("plotly_chart")) == 1
+
+
 def test_closed_bar_selection_never_includes_prices_after_cutoff():
     frame = price_bars([100, 101, 102, 103])
     completed = breakouts.completed_bars(frame, "AAPL", "1d",

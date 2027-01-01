@@ -20,6 +20,8 @@ def test_threshold_and_next_bar_stop_priority(monkeypatch):
     assert trade["exit"] == 97
     assert trade["return_pct"] == pytest.approx(-3.3)
     assert trade["reason"] == "وقف الخسارة"
+    assert trade["exit_trigger_date"] == trade["exit_date"]
+    assert stats["buy_hold_pct"] == pytest.approx(0.7)
 
 
 def test_scanner_rejects_history_that_shrinks_below_warmup():
@@ -33,7 +35,8 @@ def test_later_window_never_opens_a_trade_using_earlier_signals(monkeypatch):
                         "Low": 99, "ATR": 2}, index=index)
     monkeypatch.setattr(backtest, "add_indicators", lambda value: value)
     monkeypatch.setattr(backtest, "evaluate_strategy", lambda *_: {"score": 90})
-    trades, _ = backtest.run_backtest(raw, horizon=3, evaluate_from=index[70])
+    trades, result = backtest.run_backtest(raw, horizon=3, evaluate_from=index[70])
     assert not trades.empty
     assert pd.to_datetime(trades["signal_date"]).min() == index[70]
     assert pd.to_datetime(trades["entry_date"]).min() == index[71]
+    assert pd.Timestamp(result["buy_hold_start"]) == index[71]

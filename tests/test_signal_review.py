@@ -100,6 +100,34 @@ show_updates(None, [("AAPL", "الأمريكي", "")], str)
     assert breakouts.EXIT in app.selectbox(key="home_signal_update").options[0]
 
 
+def test_attention_opens_the_reviewed_wait_candle_and_skips_unfollowed_signals(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from services import signal_review_ui
+
+    frame = daily_prices([100] * 20 + [102, 100])
+    watched = breakouts.make_setup(frame.iloc[:-1], "AAPL", "1y", "1d")
+    unrelated = breakouts.make_setup(frame.iloc[:-1], "MSFT", "1y", "1d")
+    now = pd.Timestamp.now(tz="UTC")
+    event = breakouts.event(breakouts.CANCEL, frame.index[-1], 100)
+    signals = signal_ledger.observations(unrelated, [event], frame, now - pd.Timedelta(minutes=1))
+    signals += signal_ledger.observations(watched, [event], frame, now - pd.Timedelta(minutes=2))
+    monkeypatch.setattr(signal_ledger, "recent", lambda *_: signals)
+    monkeypatch.setattr(signal_review_ui.workspace, "items", lambda *_: {
+        "one": {"setup": watched, "outcome": event, "reviewed_at": now.isoformat()}
+    })
+    app = AppTest.from_string('''
+from services.signal_review_ui import show_attention
+show_attention(None, [("AAPL", "الأمريكي", "")], str)
+''').run()
+
+    assert any("نتيجة انتظار" in element.value for element in app.markdown)
+    assert all("MSFT" not in element.value for element in app.markdown)
+    assert len(app.button) == 1
+    app.button[0].click().run()
+    assert not app.exception
+    assert app.session_state["open_breakout"]["focus_at"] == event["at"]
+
+
 def test_performance_filters_the_observed_sample_and_reports_missed_entries(monkeypatch):
     from streamlit.testing.v1 import AppTest
     from services import monitoring

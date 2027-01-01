@@ -17,6 +17,13 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
     if entry_delay not in (0, 1):
         raise ValueError("entry_delay must be zero or one")
     costs = (fee_pct + slippage_pct) / 100.0
+    first_open = i + 1 + entry_delay
+    baseline = {}
+    if first_open < len(d):
+        opening, closing = float(d["Open"].iloc[first_open]), float(d["Close"].iloc[-1])
+        if np.isfinite(opening) and np.isfinite(closing) and opening > 0 and closing > 0:
+            baseline = {"buy_hold_pct": round((closing / opening - 1 - costs) * 100, 2),
+                        "buy_hold_start": str(d.index[first_open])}
     prior_volume = d["Volume"].rolling(20).mean().shift() if require_volume else None
     while i + 1 + entry_delay < len(d):
         if breakout:
@@ -28,7 +35,8 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
                 eligible = breakouts.is_breakout(d["Close"].iloc[i], levels)
             score = None
         else:
-            score = evaluate_strategy(d.iloc[:i+1], strategy)["score"]
+            signal_result = evaluate_strategy(d.iloc[:i+1], strategy)
+            score = signal_result["score"]
             eligible = score >= threshold
         if eligible and require_volume:
             average = prior_volume.iloc[i]
@@ -53,6 +61,7 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
             stop, target = max(0, entry-stop_atr*atr), entry+target_atr*atr
         end_i = min(entry_i + horizon - 1, len(d)-1)
         exit_price, exit_i = float(d["Close"].iloc[end_i]), end_i
+        exit_trigger_i = None
         reason = "انتهاء مدة الاحتفاظ" if end_i == entry_i + horizon - 1 else "نهاية البيانات"
         for j in range(entry_i, end_i+1):
             if breakout:
@@ -63,6 +72,7 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
                     exit_price = float(d["Open"].iloc[exit_i])
                     if np.isfinite(exit_price) and exit_price > 0:
                         reason = signal
+                        exit_trigger_i = j
                         break
                     exit_i, exit_price = end_i, float(d["Close"].iloc[end_i])
                 continue
@@ -82,7 +92,10 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
                 break
         ret = (exit_price / entry - 1) - costs
         trades.append({"signal_date": str(d.index[i]),
+                       "signal_reason": (breakouts.STRATEGIES[strategy] if breakout else
+                                         "؛ ".join(signal_result.get("reasons") or ())),
                        "entry_date": str(d.index[entry_i]),
+                       "exit_trigger_date": str(d.index[exit_i if exit_trigger_i is None else exit_trigger_i]),
                        "exit_date": str(d.index[exit_i]),
                        "entry": entry, "exit": exit_price,
                        "return_pct": ret*100, "reason": reason,
@@ -91,7 +104,7 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
         i = exit_i + 1
     t = pd.DataFrame(trades)
     if t.empty:
-        return t, empty
+        return t, {**empty, **baseline}
     rets = t["return_pct"].to_numpy()/100
     equity = np.cumprod(1+rets)
     curve = np.r_[1.0, equity]
@@ -103,4 +116,4 @@ def run_backtest(raw, strategy="trend_following", threshold=70, horizon=15,
              "max_drawdown_pct": round(float(dd.min()*100),2),
              "profit_factor": round(float(pf),2) if np.isfinite(pf) else "∞",
              "expectancy_pct": round(float(rets.mean()*100),3)}
-    return t, stats
+    return t, {**stats, **baseline}

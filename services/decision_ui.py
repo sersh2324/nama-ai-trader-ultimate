@@ -268,6 +268,39 @@ def backtest_range(bars):
     return f"{bars.index[0]:%Y-%m-%d} — {bars.index[-1]:%Y-%m-%d}"
 
 
+def show_backtest_candle(trades, frame, symbol):
+    with st.expander("راجع شمعة الدخول أو الخروج"):
+        selected = st.selectbox("صفقة المحاكاة", range(len(trades)),
+                                format_func=lambda i: f"{trades.iloc[i]['entry_date']} · "
+                                f"{trades.iloc[i]['reason']} · {trades.iloc[i]['return_pct']:+.2f}%")
+        trade = trades.iloc[selected]
+        choices = {"إشارة الدخول": ("signal_date", trade.get("signal_reason") or "تحقّق شرط الاستراتيجية."),
+                   "تنفيذ الدخول": ("entry_date", "افتتاح شمعة الدخول في المحاكاة."),
+                   "سبب الخروج": ("exit_trigger_date", trade["reason"]),
+                   "تنفيذ الخروج": ("exit_date", trade["reason"])}
+        label = st.radio("الشمعة", list(choices), horizontal=True, key="bt_review_candle")
+        field, reason = choices[label]
+        requested = trade.get(field, trade["exit_date"])
+        if st.button("اعرض شمعة صفقة المحاكاة"):
+            st.session_state.bt_candle_shown = (symbol, requested, label)
+        if st.session_state.get("bt_candle_shown") != (symbol, requested, label):
+            return
+        stamp = pd.Timestamp(requested)
+        if stamp not in frame.index:
+            st.info("شمعة الصفقة خارج صورة البيانات المحفوظة لهذا الاختبار.")
+            return
+        position = frame.index.get_loc(stamp)
+        window = frame.iloc[max(0, position - 12):position + 9]
+        figure = price_chart(window, [], "SAR" if symbol.endswith(".SR") else "USD", title=symbol)
+        row = frame.loc[stamp]
+        price = row["Close"] if label in ("إشارة الدخول", "سبب الخروج") else trade[
+            "entry" if label == "تنفيذ الدخول" else "exit"]
+        figure.add_trace(go.Scatter(x=[stamp], y=[price], mode="markers", name=label,
+                                    marker={"size": 13, "color": "#F4D28B", "symbol": "diamond"}), row=1, col=1)
+        st.caption(f"{label} · {requested} · {reason}")
+        st.plotly_chart(figure, width="stretch", key="bt_trade_candle")
+
+
 def show_stress(symbols, strategy, threshold, period, interval, horizon, fee, slippage, holdout):
     with st.expander("اختبار تحمّل الاستراتيجية"):
         key = (tuple(symbols), strategy, threshold, period, interval, horizon, fee, slippage, holdout)
