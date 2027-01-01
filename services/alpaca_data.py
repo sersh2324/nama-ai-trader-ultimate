@@ -1,7 +1,9 @@
-"""Read-only US stock bars for the chart workspace."""
+"""Read-only US stock bars and quotes for the chart workspace."""
 
 import logging
 import os
+from dataclasses import dataclass
+from math import isfinite
 
 import pandas as pd
 import requests
@@ -15,6 +17,18 @@ TIMEFRAMES = {
     "1h": "1Hour", "1d": "1Day", "1wk": "1Week", "1mo": "1Month",
 }
 BAR_COLUMNS = {"o": "Open", "h": "High", "l": "Low", "c": "Close", "v": "Volume"}
+LIVE_QUOTE_FEEDS = {"iex", "sip"}
+
+
+@dataclass(frozen=True)
+class StockQuote:
+    bid: float
+    ask: float
+    at: pd.Timestamp
+
+    def is_current(self, now):
+        age = pd.Timestamp(now) - self.at
+        return pd.Timedelta(0) <= age <= pd.Timedelta(seconds=60)
 
 
 def alpaca_available(symbol):
@@ -26,6 +40,27 @@ def _unavailable(message):
     frame = pd.DataFrame()
     frame.attrs["alpaca_status"] = message
     return frame, None
+
+
+def get_latest_quote(symbol, feed):
+    if feed not in LIVE_QUOTE_FEEDS or not alpaca_available(symbol):
+        return None
+    try:
+        response = requests.get(
+            "https://data.alpaca.markets/v2/stocks/quotes/latest",
+            params={"symbols": symbol, "feed": feed},
+            headers={"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"],
+                     "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]},
+            timeout=5,
+        )
+        response.raise_for_status()
+        row = response.json()["quotes"][symbol]
+        bid, ask, at = float(row["bp"]), float(row["ap"]), pd.Timestamp(row["t"])
+    except (requests.RequestException, KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not (isfinite(bid) and isfinite(ask) and 0 < bid <= ask and pd.notna(at) and at.tz is not None):
+        return None
+    return StockQuote(bid, ask, at)
 
 
 def get_alpaca_history(symbol, period, interval):

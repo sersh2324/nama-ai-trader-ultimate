@@ -13,10 +13,10 @@ from services.charts import price_chart
 from services.chart_status import chart_status
 from services import breakouts
 from services.breakout_ui import (follow_action, show_card, show_chart_signal, show_event_log,
-                                  show_telegram_settings, tracked_opportunities)
+                                  show_spread, show_telegram_settings, tracked_opportunities)
 from services import opportunity_flow as flow
 from services import research_ui, signal_ledger, signal_quality, signal_review_ui
-from services import training_ui, usage, workspace_growth_ui
+from services import training_ui, usage, waiting_ui, workspace_growth_ui
 from services.position_alerts_ui import show_position_alerts
 from services.lightweight_chart import show_lightweight_chart
 from services.live_prices import FEEDS, StockStream, merge_minutes
@@ -38,7 +38,7 @@ from services import decision_tools, decision_ui, workspace_tools, workspace_too
 from services import monitoring
 from services.monitoring_ui import account_owner, save_scenario, save_watch, show_saved_scenarios, watch_rows
 
-VERSION = "1.19.0"
+VERSION = "1.19.1"
 CHART_PROMPT = (
     "اشرح للمبتدئ بالعربية الاتجاه ومناطق الدعم والمقاومة والأخبار المعروضة إن وجدت. "
     "اعتمد حصراً على القيم الواردة. اذكر أن السيناريو مشروط بالإغلاق خارج النطاق. "
@@ -749,6 +749,12 @@ with chart_tab:
                 quote = (float(last["Close"]), source, shown_at) if (
                     not historical and not focused and data_quality.usable) else None
                 show_chart_signal(setup_for_chart, signal_events, warning, quote=quote)
+                state = flow.current_state(setup_for_chart, signal_events)
+                if not historical and not focused and state in (breakouts.OPEN, breakouts.ENTRY):
+                    quote_feed = (feed or expected_feed) if can_refresh_live else None
+                    show_spread(setup_for_chart, quote_feed, data_quality.market_open)
+                    if data_quality.usable:
+                        waiting_ui.capture(owner, setup_for_chart, state, location="chart")
                 if st.button("اختبر هذه الفرصة", key="backtest_chart_opportunity"):
                     st.session_state.open_opportunity_backtest = setup_for_chart
                     st.rerun(scope="app")
@@ -1235,6 +1241,7 @@ with watch_tab:
                       for symbol, market_name, added_at in watch], hide_index=True, width="stretch")
     show_saved_scenarios(owner, active=(watch_tab.open and follow_tab.open))
     if watch_tab.open and follow_tab.open:
+        waiting_ui.show_journal(owner, company_label)
         signal_review_ui.show_session(owner, list(dict.fromkeys(row[0] for row in watch)), company_label)
         workspace_growth_ui.show_session_review(owner, company_label)
         signal_review_ui.show_risk(tracked_opportunities(owner))

@@ -5,7 +5,7 @@ import streamlit as st
 
 from services import breakouts, signal_ledger, signal_quality, opportunity_flow as flow, workspace_tools_ui as storage
 from services import opportunity_notifications as notifications
-from services import training
+from services import alpaca_data, training, waiting_ui
 from services.monitoring import load_prices
 from services.charts import price_chart
 from services.market_data import get_history_batch
@@ -75,6 +75,45 @@ def show_chart_signal(item, events, warning, *, location="chart", quote=None):
                   warning=warning, quote=quote)
 
 
+@st.cache_data(ttl=10, show_spinner=False)
+def _quote(symbol, feed):
+    return alpaca_data.get_latest_quote(symbol, feed)
+
+
+def show_spread(item, feed, session_open):
+    symbol = item["symbol"]
+    with st.expander("العرض والطلب"):
+        if feed not in alpaca_data.LIVE_QUOTE_FEEDS:
+            st.caption("تظهر أسعار العرض والطلب عند توفر تغذية Alpaca لحظية لهذا السهم.")
+            return
+        if not session_open:
+            st.caption("يتاح فحص العرض والطلب أثناء الجلسة الرئيسية.")
+            return
+        key = (symbol, feed)
+        if st.button("حدّث العرض والطلب"):
+            st.session_state.entry_book = (key, _quote(symbol, feed))
+        saved = st.session_state.get("entry_book")
+        if not saved or saved[0] != key:
+            return
+        quote = saved[1]
+        if quote is None:
+            st.info("تعذّر جلب عرض وطلب صالحين من التغذية المختارة.")
+            return
+        now = pd.Timestamp.now(tz="UTC")
+        if not quote.is_current(now):
+            st.info("مرّت أكثر من دقيقة على اللقطة أو أن وقتها غير صالح. حدّث العرض والطلب.")
+            return
+        spread = quote.ask - quote.bid
+        mid = (quote.ask + quote.bid) / 2
+        coverage = "بورصة IEX فقط" if feed == "iex" else "تغذية SIP"
+        status, ratio = training.entry_check(quote.ask, item["levels"])
+        st.write(f"أفضل طلب شراء **{quote.bid:,.4f}** · أفضل عرض بيع **{quote.ask:,.4f}** دولار")
+        st.write(f"**الفرق {spread:,.4f} دولار ({spread / mid:.2%})** · سعر الشراء المعروض {status}.")
+        if ratio is not None:
+            st.caption(f"العائد إلى المخاطرة من أفضل عرض بيع {ratio:.2f} قبل التكاليف.")
+        st.caption(f"Alpaca · {coverage} · {quote.at.tz_convert('Asia/Riyadh'):%d/%m/%Y %H:%M:%S} بتوقيت الرياض.")
+
+
 def show_card(item, frame, owner=None):
     symbol, levels = item["symbol"], item["levels"]
     tracking = tracked_opportunities(owner)
@@ -99,6 +138,7 @@ def show_card(item, frame, owner=None):
         st.button("اختبر هذه الفرصة", key="backtest_scan_opportunity",
                   on_click=st.session_state.__setitem__, args=("open_opportunity_backtest", item))
         follow_action(item, owner, key_prefix="scan")
+        waiting_ui.capture(owner, item, flow.current_state(item, events), location="scanner")
 
 
 def follow_action(item, owner, *, key_prefix, events=None):
